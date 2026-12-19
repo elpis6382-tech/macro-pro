@@ -103,6 +103,9 @@ class Settings {
     public boolean autoUpdate = true;
     public int pRepeat = 0, swipeMs = 300;
     public int theme = 0, barLayout = 0, barLook = 0, barSize = 1, targetSize = 1;
+    public int stopMode = 0, stopSec = 600, loopDelay = 0, startDelay = 0, startAt = 1, holdRand = 0;
+    public int targetAlpha = 100, barAlpha = 100;
+    public boolean snapEdge = false, tapToEdit = false, stopOnCall = true;
     public int lastUpdateCheck = 0;
 }
 

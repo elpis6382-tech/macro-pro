@@ -663,15 +663,34 @@ public class MainActivity extends Activity {
         c.addView(numRow("터치 빈도", "터치와 터치 사이 간격", st.clickInterval, 1, 600000, 10, "ms", v -> { st.clickInterval = v; cps.setText(cps(st)); }));
         c.addView(cps);
         c.addView(numRow("터치 시간", "한 번 누르고 있는 시간. 너무 짧으면 안 먹는 앱도 있어요", st.clickHold, 1, 10000, 10, "ms", v -> { st.clickHold = v; cps.setText(cps(st)); }));
-        c.addView(numRow("반복 횟수", "모든 과녁을 한 바퀴 = 1회 (0 = 멈출 때까지)", st.pRepeat, 0, 10000000, 1, "회", v -> st.pRepeat = v));
-        c.addView(numRow("좌표 랜덤 거리", "누를 때마다 위치를 조금씩 흔들어요 (감지 방지)", st.clickJitter, 0, 300, 1, "px", v -> st.clickJitter = v));
-        c.addView(numRow("대기 랜덤 추가", "간격에 0 ~ 이 값을 매번 더해요", st.clickRand, 0, 600000, 10, "ms", v -> st.clickRand = v));
         c.addView(numRow("스와이프 시간", "300~500ms가 잘 먹어요. 너무 빠르면 짧게 끊길 수 있어요", st.swipeMs, 30, 59000, 50, "ms", v -> st.swipeMs = v));
         Switch keep = Ui.sw(this, st.keepOn);
         keep.setOnCheckedChangeListener((v, b) -> { st.keepOn = b; Store.save(); });
         c.addView(switchRow("실행 중 화면 켜 두기", "매크로가 도는 동안 화면이 안 꺼져요", keep));
-        c.addView(tip("과녁마다 다른 값을 쓰려면 화면의 과녁을 길게 누르세요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        c.addView(tip("과녁마다 다른 값을 쓰려면 화면의 과녁을 " + (st.tapToEdit ? "누르세요." : "길게 누르세요.")), Ui.lpm(-1, -2, 0, 6, 0, 0));
         box.addView(c, Ui.cardLp());
+
+        LinearLayout lp = Ui.card(this, "반복 실행");
+        lp.addView(Ui.text(this, "언제 멈출까요?", 15, Ui.TEXT, true));
+        lp.addView(seg(new String[]{"멈출 때까지", "횟수", "시간"}, st.stopMode, v -> { st.stopMode = v; if (v == 1 && st.pRepeat <= 0) st.pRepeat = 10; Store.save(); render(); }));
+        if (st.stopMode == 1) lp.addView(numRow("반복 횟수", "모든 과녁을 한 바퀴 = 1회", Math.max(1, st.pRepeat), 1, 10000000, 1, "회", v -> st.pRepeat = v));
+        if (st.stopMode == 2) {
+            lp.addView(numRow("실행 시간 (분)", null, st.stopSec / 60, 0, 1440, 1, "분", v -> st.stopSec = v * 60 + st.stopSec % 60));
+            lp.addView(numRow("실행 시간 (초)", null, st.stopSec % 60, 0, 59, 5, "초", v -> st.stopSec = (st.stopSec / 60) * 60 + v));
+        }
+        lp.addView(numRow("한 바퀴 끝나고 쉬기", "다음 바퀴를 시작하기 전 대기", st.loopDelay, 0, 3600000, 100, "ms", v -> st.loopDelay = v));
+        lp.addView(numRow("시작 전 카운트다운", "▶를 누르고 이만큼 뒤에 시작해요", st.startDelay, 0, 600, 1, "초", v -> st.startDelay = v));
+        lp.addView(numRow("시작 번호", "첫 바퀴만 이 번호 과녁부터 시작해요", Math.max(1, st.startAt), 1, 999, 1, "번", v -> st.startAt = v));
+        Switch call = Ui.sw(this, st.stopOnCall);
+        call.setOnCheckedChangeListener((v, b) -> { st.stopOnCall = b; Store.save(); });
+        lp.addView(switchRow("전화 오면 멈추기", "전화가 오거나 통화 중이면 자동으로 멈춰요", call));
+        box.addView(lp, Ui.cardLp());
+
+        LinearLayout an = Ui.card(this, "매크로 탐지 피하기");
+        an.addView(numRow("좌표 랜덤 거리", "누를 때마다 위치를 ± 이만큼 흔들어요", st.clickJitter, 0, 300, 1, "px", v -> st.clickJitter = v));
+        an.addView(numRow("대기 랜덤 추가", "간격에 0 ~ 이 값을 매번 더해요", st.clickRand, 0, 600000, 10, "ms", v -> st.clickRand = v));
+        an.addView(numRow("누름 시간 랜덤 추가", "누르는 시간에 0 ~ 이 값을 매번 더해요", st.holdRand, 0, 10000, 10, "ms", v -> st.holdRand = v));
+        box.addView(an, Ui.cardLp());
 
         LinearLayout q = Ui.card(this, "빠른 설정");
         String[] names = {"초당 1회", "초당 10회", "초당 20회", "초당 30회", "초당 50회", "2초마다 1회", "5초마다 1회"};
@@ -836,7 +855,17 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) tr.addView(new TargetPreview(this, i, i + 1), Ui.lpm(0, Ui.dp(64), 1, 2, 2, 2));
         sz.addView(tr);
         sz.addView(seg(new String[]{"작게", "보통", "크게"}, st.targetSize, v -> { st.targetSize = v; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); }));
+        sz.addView(numRow("과녁 불투명도", null, st.targetAlpha, 15, 100, 5, "%", v -> { st.targetAlpha = v; if (Svc.I != null) Svc.I.applyTargetVisibility(); }));
+        sz.addView(numRow("막대 불투명도", null, st.barAlpha, 20, 100, 5, "%", v -> { st.barAlpha = v; if (Svc.I != null && Svc.I.panel != null) Svc.I.panel.setAlpha(v / 100f); }));
         box.addView(sz, Ui.cardLp());
+
+        LinearLayout etc = Ui.card(this, "다루는 방법");
+        etc.addView(Ui.text(this, "과녁 설정 여는 방법", 14, Ui.TEXT, true));
+        etc.addView(seg(new String[]{"길게 누르기", "한 번 누르기"}, st.tapToEdit ? 1 : 0, v -> { st.tapToEdit = v == 1; Store.save(); render(); }));
+        Switch snap = Ui.sw(this, st.snapEdge);
+        snap.setOnCheckedChangeListener((v, b) -> { st.snapEdge = b; Store.save(); });
+        etc.addView(switchRow("화면 가장자리에 붙이기", "막대를 옮기고 놓으면 가까운 쪽 끝에 붙어요", snap));
+        box.addView(etc, Ui.cardLp());
     }
 
     View seg(String[] items, int sel, Consumer<Integer> on) {
@@ -974,8 +1003,9 @@ public class MainActivity extends Activity {
     void pageHelp(LinearLayout box) {
         String[][] sec = {
                 {"빠르게 시작하기", "1. [권한 · 앱 정보]에서 접근성 권한을 켜요 (처음 한 번).\n2. 메인의 「시작」을 누르면 도구 막대가 떠요.\n3. 쓰려는 앱으로 가서 ＋로 과녁을 만들고 끌어서 누를 곳에 놓아요.\n4. ▶를 누르면 번호 순서대로 눌러요. ■로 멈춰요."},
-                {"도구 막대", "▶ 시작 / ■ 정지\n＋ 터치 과녁 추가\n↗ 스와이프 과녁 추가 (시작 → 끝 두 개)\n－ 마지막 과녁 지우기\n💾 지금 과녁 저장\n⚙ 이 앱 설정 열기\n👁 과녁 숨기기 / 보이기\n≡ 간단히 접기 (▶ 길게 누르면 다시 펼침)\n✕ 닫기\n어느 버튼이든 끌면 막대가 움직여요."},
-                {"과녁", "끌어서 위치를 옮겨요. 길게 누르면 그 과녁만 누르는 시간 · 다음까지 대기 · 반복 횟수를 따로 정하거나 지우고 순서를 바꿀 수 있어요. 점선 동그라미는 스와이프 끝 지점이에요."},
+                {"도구 막대", "▶ 시작 / ■ 정지\n＋ 터치 과녁 추가\n↗ 스와이프 과녁 추가 (시작 → 끝 두 개)\n－ 마지막 과녁 지우기\n💾 이름 정해서 저장 · 저장된 설정 불러오기\n⚙ 이 앱 설정 열기\n👁 과녁 숨기기 / 보이기\n≡ 간단히 접기 (▶ 길게 누르면 다시 펼침)\n✕ 닫기\n어느 버튼이든 끌면 막대가 움직여요."},
+                {"과녁", "끌어서 위치를 옮겨요. 길게 누르면(사용자 정의에서 한 번 누르기로 바꿀 수 있어요) 그 과녁만 동작 종류(터치·두 번·길게·뒤로·홈·알림창), 누르는 시간, 대기, 랜덤, 반복 횟수를 따로 정하거나 지우고 순서를 바꿀 수 있어요. 점선 동그라미는 스와이프 끝, 네모는 뒤로·홈·알림창이에요."},
+                {"실행 중", "▶를 누르면 막대가 실행 표시줄로 바뀌어요. ⏸ 일시정지 · ■ 정지, 몇 번째 과녁인지, 몇 바퀴째인지, 경과 시간이 보여요. 전화가 오면 자동으로 멈춰요."},
                 {"설정 · 설정값 저장", "[설정]: 터치 빈도, 터치 시간, 반복 횟수, 랜덤 거리, 스와이프 시간 + 빠른 설정\n[설정값 저장]: 과녁 배치를 이름 붙여 저장 · 불러오기 · 파일로 내보내기 · 가져오기"},
                 {"고급 매크로", "색 찾기 · 이미지 찾기 · 조건 분기 · 반복 · 녹화 · 예약 시작 · 앱 실행 · 글자 입력이 필요할 때 써요. 목록의 ▶로 실행하고, 도구 막대의 ■로 멈춰요."},
                 {"알아 두기", "· 온라인 게임은 자동 터치를 감지해서 계정을 정지할 수 있어요. 혼자 하는 게임이나 반복 작업에 쓰세요.\n· 화면을 돌리면 좌표가 달라져요.\n· 접근성 권한이 풀리면 [권한 · 앱 정보]에서 다시 켜 주세요."},
