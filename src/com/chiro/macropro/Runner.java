@@ -1,0 +1,224 @@
+package com.chiro.macropro;
+
+import android.graphics.Point;
+import android.graphics.Rect;
+
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+interface Host {
+    boolean tap(int x, int y, int holdMs);
+    boolean path(int[] xs, int[] ys, int ms);
+    Shot shot();
+    void global(int id);
+    boolean launch(String pkg);
+    boolean setText(String t, boolean append);
+    void notifyUser(String text, boolean vibrate);
+    String fgPkg();
+    void step(Runner r, int idx);
+    void finished(Runner r);
+}
+
+final class Runner implements Runnable {
+    final Macro m;
+    final Host h;
+    private final CountDownLatch stopL = new CountDownLatch(1);
+    volatile boolean alive;
+    volatile String now = "";
+    volatile int pass = 0;
+    private final Random rnd = new Random();
+    private Thread th;
+    private int steps;
+
+    Runner(Host h, Macro m) { this.h = h; this.m = m; }
+
+    void start() { alive = true; th = new Thread(this, "macro"); th.start(); }
+    void stop() { stopL.countDown(); }
+    boolean stopped() { return stopL.getCount() == 0; }
+    void join(long ms) { try { if (th != null) th.join(ms); } catch (InterruptedException ignored) { } }
+
+    private boolean waitMs(long ms) {
+        if (ms <= 0) return !stopped();
+        try { return !stopL.await(ms, TimeUnit.MILLISECONDS); } catch (InterruptedException e) { return false; }
+    }
+    private int scale(int ms) { return m.speed <= 0 ? ms : (int) ((long) ms * 100 / m.speed); }
+    private boolean waitScaled(int ms) { return waitMs(scale(ms)); }
+
+    @Override public void run() {
+        try {
+            while (!stopped()) {
+                pass++;
+                if (!exec(m.acts, 0)) break;
+                if (m.repeat > 0 && pass >= m.repeat) break;
+                if (!waitScaled(Math.max(1, m.repeatDelay))) break;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            alive = false;
+            h.finished(this);
+        }
+    }
+
+    private boolean appOk() {
+        if (m.onlyPkg == null || m.onlyPkg.isEmpty()) return true;
+        while (!m.onlyPkg.equals(h.fgPkg())) {
+            now = "앱 기다리는 중";
+            if (!waitMs(300)) return false;
+        }
+        return true;
+    }
+
+    private int jit(int v, Act a) {
+        int j = Math.max(a.jitter, m.jitter);
+        return j <= 0 ? v : v + rnd.nextInt(j * 2 + 1) - j;
+    }
+
+    // false = 정지
+    boolean exec(List<Act> acts, int depth) {
+        HashMap<String, Integer> labels = new HashMap<>();
+        for (int i = 0; i < acts.size(); i++) {
+            Act a = acts.get(i);
+            if (T.LABEL.equals(a.type) && a.label != null && !a.label.isEmpty() && !labels.containsKey(a.label)) labels.put(a.label, i);
+        }
+        ArrayDeque<int[]> loops = new ArrayDeque<>();
+
+        for (int i = 0; i < acts.size(); i++) {
+            if (stopped()) return false;
+            Act a = acts.get(i);
+            if (a.off) continue;
+            if (!appOk()) return false;
+            if (++steps % 300 == 0 && !waitMs(1)) return false;
+            now = (i + 1) + ". " + T.name(a.type);
+            if (depth == 0) h.step(this, i);
+
+            int res = -1;
+            switch (a.type) {
+                case T.TAP: {
+                    int n = Math.max(1, a.count);
+                    for (int k = 0; k < n; k++) {
+                        h.tap(jit(a.x, a), jit(a.y, a), 40);
+                        if (stopped()) return false;
+                        if (k < n - 1 && !waitScaled(Math.max(10, a.ms))) return false;
+                    }
+                    break;
+                }
+                case T.LONG:
+                    h.tap(jit(a.x, a), jit(a.y, a), Math.max(100, a.ms));
+                    break;
+                case T.SWIPE: {
+                    int[][] p = parsePath(a);
+                    h.path(p[0], p[1], Math.max(50, a.ms));
+                    break;
+                }
+                case T.DELAY: {
+                    int ms = a.ms + (a.rand > 0 ? rnd.nextInt(a.rand + 1) : 0);
+                    now = (i + 1) + ". 대기 " + ms + "ms";
+                    if (!waitScaled(ms)) return false;
+                    break;
+                }
+                case T.COLOR: res = doColor(a) ? 1 : 0; if (stopped()) return false; break;
+                case T.IMAGE: res = doImage(a) ? 1 : 0; if (stopped()) return false; break;
+                case T.LOOP:
+                    if (!loops.isEmpty() && loops.peek()[0] == i) loops.pop();
+                    loops.push(new int[]{i, a.count <= 0 ? -1 : a.count});
+                    break;
+                case T.LOOPEND:
+                    if (!loops.isEmpty()) {
+                        int[] top = loops.peek();
+                        if (top[1] == -1) i = top[0];
+                        else { top[1]--; if (top[1] > 0) i = top[0]; else loops.pop(); }
+                    }
+                    break;
+                case T.GOTO: { Integer j = labels.get(a.label); if (j != null) i = j; break; }
+                case T.CALL: {
+                    Macro sub = Store.find(a.text);
+                    if (sub != null && sub != m && depth < 6) { if (!exec(sub.acts, depth + 1)) return false; }
+                    break;
+                }
+                case T.STOP: return false;
+                case T.GLOBAL: {
+                    int idx = Math.max(0, Math.min(T.GLOBAL_IDS.length - 1, a.mode));
+                    h.global(T.GLOBAL_IDS[idx]);
+                    if (!waitMs(300)) return false;
+                    break;
+                }
+                case T.APP:
+                    h.launch(a.pkg);
+                    if (!waitMs(Math.max(300, a.ms))) return false;
+                    break;
+                case T.TEXT: h.setText(a.text, a.mode == 1); if (!waitMs(150)) return false; break;
+                case T.NOTIFY: h.notifyUser(a.text, a.mode == 0); break;
+                default: break;
+            }
+
+            if (res >= 0) {
+                int act = res == 1 ? a.okDo : a.failDo;
+                String lb = res == 1 ? a.okLabel : a.failLabel;
+                if (act == 2) return false;
+                if (act == 1) { Integer j = labels.get(lb); if (j != null) i = j; }
+            }
+        }
+        return true;
+    }
+
+    static int[][] parsePath(Act a) {
+        if (a.text != null && a.text.contains(";")) {
+            String[] parts = a.text.split(";");
+            int[] xs = new int[parts.length], ys = new int[parts.length];
+            int n = 0;
+            for (String p : parts) {
+                String[] xy = p.split(",");
+                if (xy.length != 2) continue;
+                try { xs[n] = Integer.parseInt(xy[0].trim()); ys[n] = Integer.parseInt(xy[1].trim()); n++; } catch (Exception ignored) { }
+            }
+            if (n >= 2) {
+                int[] x2 = new int[n], y2 = new int[n];
+                System.arraycopy(xs, 0, x2, 0, n); System.arraycopy(ys, 0, y2, 0, n);
+                return new int[][]{x2, y2};
+            }
+        }
+        return new int[][]{{a.x, a.x2}, {a.y, a.y2}};
+    }
+
+    private interface Check { Point run(Shot s); }
+
+    private Point poll(int timeout, Check c) {
+        long end = System.currentTimeMillis() + Math.max(0, timeout);
+        while (!stopped()) {
+            Shot s = h.shot();
+            if (s != null) { Point p = c.run(s); if (p != null) return p; }
+            if (timeout <= 0 || System.currentTimeMillis() >= end) return null;
+            if (!waitMs(50)) return null;
+        }
+        return null;
+    }
+
+    private void clickAt(Act a, Point p) {
+        h.tap(p.x + a.offX, p.y + a.offY, 40);
+        if (a.mode == 3) { waitMs(80); h.tap(p.x + a.offX, p.y + a.offY, 40); }
+    }
+
+    private boolean doColor(Act a) {
+        Point p = poll(a.timeout, s -> {
+            if (a.hasRegion()) return Finder.findColor(s, Finder.area(s, a.rx1, a.ry1, a.rx2, a.ry2), a.rgb, a.tol);
+            return Finder.near(s.at(a.x, a.y), a.rgb, a.tol) ? new Point(a.x, a.y) : null;
+        });
+        if (p != null && a.clickFound) clickAt(a, p);
+        return p != null;
+    }
+
+    private boolean doImage(Act a) {
+        Finder.Tpl t = Finder.load(a.path);
+        if (t == null) return false;
+        Point p = poll(a.timeout, s -> {
+            Rect r = Finder.area(s, a.rx1, a.ry1, a.rx2, a.ry2);
+            return Finder.findImage(s, t, r, a.thr, a.tol);
+        });
+        if (p != null && a.clickFound) clickAt(a, p);
+        return p != null;
+    }
+}

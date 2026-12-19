@@ -1,0 +1,29 @@
+name: 빌드 · 릴리스
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Android 빌드 도구
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;35.0.0" > /dev/null
+      - name: 서명 키
+        env: { KEYSTORE_B64: '${{ secrets.KEYSTORE_B64 }}' }
+        run: echo "$KEYSTORE_B64" | base64 -d > key.jks
+      - name: APK 빌드
+        env: { KEY_PASS: '${{ secrets.KEY_PASS }}' }
+        run: ANDROID_HOME=$ANDROID_HOME KEY_PASS="$KEY_PASS" bash build.sh
+      - name: 릴리스에 올리기
+        if: startsWith(github.ref, 'refs/tags/')
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp out/MacroPRO.apk "MacroPRO-${GITHUB_REF_NAME#v}.apk"
+          NOTES=$(cat notes/${GITHUB_REF_NAME}.md 2>/dev/null || echo "새 버전")
+          gh release create "$GITHUB_REF_NAME" "MacroPRO-${GITHUB_REF_NAME#v}.apk" --title "매크로 PRO ${GITHUB_REF_NAME#v}" --notes "$NOTES" || gh release upload "$GITHUB_REF_NAME" "MacroPRO-${GITHUB_REF_NAME#v}.apk" --clobber

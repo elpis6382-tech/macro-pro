@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">매크로 PRO</string>
+    <string name="svc_name">매크로 PRO</string>
+    <string name="svc_summary">자동 터치·반복·이미지 찾기</string>
+    <string name="svc_desc">매크로 PRO가 정해 둔 위치를 대신 터치하고, 화면에서 색과 그림을 찾을 수 있게 해요. 입력한 내용이나 개인 정보는 모으거나 보내지 않아요. 모든 매크로는 이 폰 안에만 저장돼요.</string>
+</resources>

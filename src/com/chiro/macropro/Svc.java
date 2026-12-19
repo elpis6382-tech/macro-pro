@@ -1,0 +1,1125 @@
+package com.chiro.macropro;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.annotation.SuppressLint;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+public class Svc extends AccessibilityService implements Host {
+    static volatile Svc I;
+    static Runnable onChange; // 앱 화면 새로고침용
+
+    interface PickCb { void done(int x, int y, int color); }
+    interface CropCb { void done(String path, Rect r); }
+
+    Handler main;
+    WindowManager wm;
+    final ExecutorService exec = Executors.newSingleThreadExecutor();
+    volatile Runner runner;
+    volatile String fg = "";
+    final Random rnd = new Random();
+    int SW, SH;
+
+
+    @Override protected void onServiceConnected() {
+        I = this;
+        main = new Handler(Looper.getMainLooper());
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        Ui.init(this);
+        Store.load(this);
+        Ui.theme(this);
+        DisplayMetrics dm = new DisplayMetrics();
+        wm.getDefaultDisplay().getRealMetrics(dm);
+        SW = dm.widthPixels; SH = dm.heightPixels;
+        if (Store.s.panel) showPanel();
+        startWatcher();
+        changed();
+        toast("매크로 PRO 연결됨 ✔");
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e == null || e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName() == null) return;
+        String p = e.getPackageName().toString();
+        if (p.equals(getPackageName()) || p.equals("com.android.systemui")) return;
+        fg = p;
+    }
+
+    @Override public void onInterrupt() { }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        try {
+            DisplayMetrics dm = new DisplayMetrics();
+            wm.getDefaultDisplay().getRealMetrics(dm);
+            SW = dm.widthPixels; SH = dm.heightPixels;
+            if (panel != null) restyle();
+        } catch (Exception ignored) { }
+    }
+
+    @Override public boolean onUnbind(Intent i) {
+        stopAll();
+        removeAll();
+        I = null;
+        changed();
+        return super.onUnbind(i);
+    }
+
+    @Override public void onDestroy() { I = null; removeAll(); super.onDestroy(); }
+
+    void changed() { Runnable r = onChange; if (r != null) main.post(r); }
+    void toast(String s) { main.post(() -> Toast.makeText(this, s, Toast.LENGTH_SHORT).show()); }
+
+    // ===================== 입력 =====================
+    private boolean gesture(GestureDescription g, long dur) {
+        CountDownLatch l = new CountDownLatch(1);
+        final boolean[] ok = {false};
+        boolean sent = dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) { ok[0] = true; l.countDown(); }
+            @Override public void onCancelled(GestureDescription d) { l.countDown(); }
+        }, main);
+        if (!sent) return false;
+        try { l.await(dur + 2000, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { }
+        return ok[0];
+    }
+
+    static GestureDescription tapG(int x, int y, int hold) {
+        Path p = new Path(); p.moveTo(Math.max(0, x), Math.max(0, y));
+        return new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(1, hold))).build();
+    }
+
+    static GestureDescription pathG(int[] xs, int[] ys, int ms) {
+        Path p = new Path();
+        p.moveTo(Math.max(0, xs[0]), Math.max(0, ys[0]));
+        for (int i = 1; i < xs.length; i++) p.lineTo(Math.max(0, xs[i]), Math.max(0, ys[i]));
+        long d = Math.max(10, Math.min(ms, GestureDescription.getMaxGestureDuration() - 100));
+        return new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, d)).build();
+    }
+
+    @Override public boolean tap(int x, int y, int hold) { return gesture(tapG(x, y, hold), hold); }
+    @Override public boolean path(int[] xs, int[] ys, int ms) { return gesture(pathG(xs, ys, ms), ms); }
+    @Override public void global(int id) { performGlobalAction(id); }
+
+    @Override public boolean launch(String pkg) {
+        try {
+            Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i == null) { toast("앱을 못 찾았어요: " + pkg); return false; }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return true;
+        } catch (Exception e) { toast("앱 실행 실패"); return false; }
+    }
+
+    @Override public boolean setText(String t, boolean append) {
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) return false;
+            AccessibilityNodeInfo n = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (n == null || !n.isEditable()) n = findEditable(root);
+            if (n == null) { toast("글자를 넣을 입력칸이 없어요"); return false; }
+            String cur = "";
+            if (append && n.getText() != null && !n.isShowingHintText()) cur = n.getText().toString();
+            Bundle b = new Bundle();
+            b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cur + t);
+            return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
+        } catch (Exception e) { return false; }
+    }
+
+    private AccessibilityNodeInfo findEditable(AccessibilityNodeInfo n) {
+        if (n == null) return null;
+        if (n.isEditable()) return n;
+        for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo r = findEditable(n.getChild(i)); if (r != null) return r; }
+        return null;
+    }
+
+    @SuppressLint("MissingPermission")
+    @Override public void notifyUser(String text, boolean vibrate) {
+        if (vibrate) {
+            try {
+                Vibrator v = Build.VERSION.SDK_INT >= 31 ? ((VibratorManager) getSystemService(VIBRATOR_MANAGER_SERVICE)).getDefaultVibrator() : (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                v.vibrate(VibrationEffect.createOneShot(350, VibrationEffect.DEFAULT_AMPLITUDE));
+            } catch (Exception ignored) { }
+        }
+        if (text != null && !text.isEmpty()) toast(text);
+    }
+
+    @Override public String fgPkg() { return fg; }
+
+    private volatile long lastStepUi;
+    @Override public void step(Runner r, int idx) {
+        long now = System.currentTimeMillis();
+        if (now - lastStepUi < 150) return;
+        lastStepUi = now;
+        main.post(this::updatePanel);
+    }
+
+    @Override public void finished(Runner r) {
+        main.post(() -> { if (runner == r) runner = null; updatePanel(); changed(); });
+    }
+
+    // ===================== 화면 캡처 =====================
+    private long lastShot;
+    @Override public Shot shot() { return shot(false); }
+
+    synchronized Shot shot(boolean keep) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            long wait = 360 - (System.currentTimeMillis() - lastShot);
+            if (wait > 0) try { Thread.sleep(wait); } catch (InterruptedException e) { return null; }
+            CountDownLatch l = new CountDownLatch(1);
+            final Shot[] out = {null};
+            final int[] err = {0};
+            try {
+                takeScreenshot(Display.DEFAULT_DISPLAY, exec, new TakeScreenshotCallback() {
+                    @Override public void onSuccess(ScreenshotResult r) {
+                        try {
+                            HardwareBuffer hb = r.getHardwareBuffer();
+                            Bitmap hw = Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
+                            Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
+                            hw.recycle(); hb.close();
+                            out[0] = new Shot(sw);
+                            if (!keep) sw.recycle();
+                        } catch (Throwable ignored) { }
+                        l.countDown();
+                    }
+                    @Override public void onFailure(int code) { err[0] = code; l.countDown(); }
+                });
+            } catch (Throwable t) { return null; }
+            try { l.await(3, TimeUnit.SECONDS); } catch (InterruptedException e) { return null; }
+            lastShot = System.currentTimeMillis();
+            if (out[0] != null) return out[0];
+            if (err[0] != 3) break; // 3 = 너무 빨리 찍음 → 다시
+        }
+        return null;
+    }
+
+    // ===================== 실행 =====================
+    void startMacro(Macro m) {
+        if (m == null) { toast("매크로가 없어요"); return; }
+        if (m.acts.isEmpty()) { toast("동작이 비어 있어요"); return; }
+        if (rec != null) stopRecord();
+        Runner old = runner;
+        if (old != null) { old.stop(); old.join(500); }
+        Runner r = new Runner(this, m);
+        runner = r;
+        r.start();
+        updatePanel(); changed();
+    }
+    void stopMacro() { Runner r = runner; if (r != null) r.stop(); }
+    boolean running() { Runner r = runner; return r != null && r.alive; }
+    void toggleSelected() { if (running()) stopMacro(); else startMacro(Store.selected()); }
+    void stopAll() { stopMacro(); stopPoints(); }
+
+    // ===================== 도구 막대 + 번호 과녁 =====================
+    WindowManager.LayoutParams overlayLp(int w, int h, boolean touch) {
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | (touch ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE), PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        return lp;
+    }
+
+    WindowManager.LayoutParams fullLp(boolean touch) {
+        WindowManager.LayoutParams lp = overlayLp(SW, SH, touch);
+        lp.x = 0; lp.y = 0;
+        return lp;
+    }
+
+    LinearLayout panel; WindowManager.LayoutParams plp;
+    Ico pPlay, pEye; TextView pState;
+    View tEditor;
+    LinesView lines; WindowManager.LayoutParams llp;
+    final List<TView> tviews = new ArrayList<>();
+    boolean targetsHidden, compact;
+    View bubble; // (예전 호환용, 안 씀)
+
+    boolean barShown() { return panel != null; }
+
+    // 직접 그리는 흑백 아이콘
+    static class Ico extends View {
+        String kind; boolean ring; int fg, bg;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Ico(Context c, String kind, boolean ring) { super(c); this.kind = kind; this.ring = ring; fg = Ui.TEXT; bg = Ui.BG; setClickable(true); }
+        void set(String k) { kind = k; invalidate(); }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.36f;
+            float sw = Math.max(2f, Math.min(w, h) * 0.07f);
+            if (isPressed()) { p.setStyle(Paint.Style.FILL); p.setColor((fg & 0x00FFFFFF) | 0x22000000); c.drawCircle(cx, cy, Math.min(w, h) * 0.48f, p); }
+            p.setColor(fg); p.setStrokeWidth(sw); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+            boolean circ = ring && !kind.equals("gear") && !kind.equals("eye") && !kind.equals("eyeoff") && !kind.equals("menu") && !kind.equals("close") && !kind.equals("swipe") && !kind.equals("save");
+            if (circ) { p.setStyle(Paint.Style.STROKE); c.drawCircle(cx, cy, r, p); }
+            float k = circ ? r * 0.5f : r * 0.72f;
+            Path path = new Path();
+            switch (kind) {
+                case "play":
+                    p.setStyle(Paint.Style.FILL);
+                    path.moveTo(cx - k * 0.55f, cy - k * 0.8f); path.lineTo(cx - k * 0.55f, cy + k * 0.8f); path.lineTo(cx + k * 0.85f, cy); path.close();
+                    c.drawPath(path, p); break;
+                case "stop":
+                    p.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(new RectF(cx - k * 0.62f, cy - k * 0.62f, cx + k * 0.62f, cy + k * 0.62f), k * 0.15f, k * 0.15f, p); break;
+                case "rec":
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, k * 0.6f, p); break;
+                case "plus":
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawLine(cx - k * 0.8f, cy, cx + k * 0.8f, cy, p); c.drawLine(cx, cy - k * 0.8f, cx, cy + k * 0.8f, p); break;
+                case "minus":
+                    p.setStyle(Paint.Style.STROKE); c.drawLine(cx - k * 0.8f, cy, cx + k * 0.8f, cy, p); break;
+                case "swipe": {
+                    p.setStyle(Paint.Style.STROKE);
+                    float x1 = cx - k * 0.7f, y1 = cy + k * 0.75f, x2 = cx + k * 0.7f, y2 = cy - k * 0.75f;
+                    c.drawCircle(x1, y1, k * 0.22f, p);
+                    c.drawLine(x1 + k * 0.16f, y1 - k * 0.16f, x2, y2, p);
+                    c.drawLine(x2, y2, x2 - k * 0.5f, y2, p); c.drawLine(x2, y2, x2, y2 + k * 0.5f, p);
+                    break;
+                }
+                case "gear": {
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawCircle(cx, cy, k * 0.32f, p);
+                    float ro = k * 0.95f, ri = k * 0.68f;
+                    for (int i = 0; i < 8; i++) {
+                        double a1 = Math.PI * 2 * i / 8 - 0.2, a2 = a1 + 0.4, a3 = Math.PI * 2 * (i + 1) / 8 - 0.2;
+                        if (i == 0) path.moveTo((float) (cx + ri * Math.cos(a1)), (float) (cy + ri * Math.sin(a1)));
+                        path.lineTo((float) (cx + ro * Math.cos(a1 + 0.06)), (float) (cy + ro * Math.sin(a1 + 0.06)));
+                        path.lineTo((float) (cx + ro * Math.cos(a2 - 0.06)), (float) (cy + ro * Math.sin(a2 - 0.06)));
+                        path.lineTo((float) (cx + ri * Math.cos(a2)), (float) (cy + ri * Math.sin(a2)));
+                        path.lineTo((float) (cx + ri * Math.cos(a3)), (float) (cy + ri * Math.sin(a3)));
+                    }
+                    path.close(); c.drawPath(path, p); break;
+                }
+                case "eye": case "eyeoff": {
+                    p.setStyle(Paint.Style.STROKE);
+                    path.moveTo(cx - k, cy); path.quadTo(cx, cy - k * 1.1f, cx + k, cy); path.quadTo(cx, cy + k * 1.1f, cx - k, cy);
+                    c.drawPath(path, p);
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, k * 0.28f, p);
+                    if (kind.equals("eyeoff")) {
+                        p.setStyle(Paint.Style.STROKE);
+                        p.setColor(bg); p.setStrokeWidth(sw * 2.4f); c.drawLine(cx - k * 0.85f, cy - k * 0.85f, cx + k * 0.85f, cy + k * 0.85f, p);
+                        p.setColor(fg); p.setStrokeWidth(sw); c.drawLine(cx - k * 0.85f, cy - k * 0.85f, cx + k * 0.85f, cy + k * 0.85f, p);
+                    }
+                    break;
+                }
+                case "menu":
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawLine(cx - k * 0.8f, cy - k * 0.25f, cx + k * 0.8f, cy - k * 0.25f, p); c.drawLine(cx - k * 0.8f, cy + k * 0.25f, cx + k * 0.8f, cy + k * 0.25f, p); break;
+                case "close":
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawLine(cx - k * 0.7f, cy - k * 0.7f, cx + k * 0.7f, cy + k * 0.7f, p); c.drawLine(cx + k * 0.7f, cy - k * 0.7f, cx - k * 0.7f, cy + k * 0.7f, p); break;
+                case "save":
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawRoundRect(new RectF(cx - k * 0.8f, cy - k * 0.8f, cx + k * 0.8f, cy + k * 0.8f), k * 0.15f, k * 0.15f, p);
+                    c.drawRect(cx - k * 0.42f, cy - k * 0.8f, cx + k * 0.42f, cy - k * 0.3f, p);
+                    c.drawRect(cx - k * 0.5f, cy + k * 0.15f, cx + k * 0.5f, cy + k * 0.8f, p); break;
+            }
+        }
+    }
+
+    int btnPx() { int s = Store.s.barSize; return Ui.dp(s == 0 ? 34 : s == 2 ? 50 : 42); }
+
+    void showPanel() {
+        if (wm == null) return;
+        compact = Store.s.barLayout >= 2;
+        buildBar();
+        showTargets();
+        Store.s.panel = true; Store.save();
+        updatePanel(); changed();
+    }
+
+    void buildBar() {
+        int px = -1, py = -1;
+        if (panel != null) { px = plp.x; py = plp.y; removeView(panel); panel = null; }
+        Ui.theme(this);
+        Settings s = Store.s;
+        boolean vertical = s.barLayout == 0 || s.barLayout == 2;
+        boolean ring = s.barLook == 0;
+        Context c = this;
+        panel = new LinearLayout(c);
+        panel.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        panel.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(Ui.dp(8));
+        if (ring) { bg.setColor(Ui.BG); bg.setStroke(Ui.dp(1.5f), Ui.TEXT); }
+        else bg.setColor((Ui.BG & 0x00FFFFFF) | 0xB4000000);
+        panel.setBackground(bg);
+        int pad = Ui.dp(3);
+        panel.setPadding(pad, pad, pad, pad);
+        int b = btnPx();
+        pPlay = ico("play", ring);
+        pEye = ico(targetsHidden ? "eyeoff" : "eye", ring);
+        List<View> items = new ArrayList<>();
+        items.add(pPlay);
+        pState = null;
+        if (!compact) {
+            if (vertical) { pState = Ui.text(c, "", 9, Ui.SUB, true); pState.setGravity(Gravity.CENTER); items.add(pState); }
+            Ico add = ico("plus", ring), sw = ico("swipe", ring), del = ico("minus", ring), save = ico("save", ring), set = ico("gear", ring), menu = ico("menu", ring);
+            items.add(add); items.add(sw); items.add(del); items.add(save); items.add(set); items.add(pEye); items.add(menu);
+            tapDrag(add, () -> addTarget(false), null);
+            tapDrag(sw, () -> addTarget(true), null);
+            tapDrag(del, this::removeLastTarget, null);
+            tapDrag(save, this::quickSave, null);
+            tapDrag(set, () -> openApp("points"), null);
+            tapDrag(pEye, () -> { targetsHidden = !targetsHidden; pEye.set(targetsHidden ? "eyeoff" : "eye"); applyTargetVisibility(); }, null);
+            tapDrag(menu, () -> { compact = true; buildBar(); toast("간단히 접었어요. ▶를 길게 누르면 다시 펼쳐져요"); }, null);
+        }
+        Ico close = ico("close", ring);
+        items.add(close);
+        tapDrag(pPlay, this::playPressed, () -> { if (compact) { compact = false; buildBar(); } });
+        tapDrag(close, this::closeBar, null);
+        for (View v : items) {
+            if (v == pState) panel.addView(v, new LinearLayout.LayoutParams(b, -2));
+            else panel.addView(v, new LinearLayout.LayoutParams(b, b));
+        }
+        plp = overlayLp(-2, -2, true);
+        plp.x = px >= 0 ? px : (s.panelX > 0 ? s.panelX : SW - b - Ui.dp(16));
+        plp.y = py >= 0 ? py : (s.panelY > 0 ? s.panelY : SH / 3);
+        wm.addView(panel, plp);
+        updatePanel();
+    }
+
+    Ico ico(String k, boolean ring) { return new Ico(this, k, ring); }
+
+    // 누르면 동작, 끌면 막대 이동, (길게 누르면 다른 동작)
+    @SuppressLint("ClickableViewAccessibility")
+    void tapDrag(View v, Runnable onTap, Runnable onLong) {
+        final float[] st = new float[4];
+        final boolean[] moved = {false}, longed = {false};
+        final Handler lh = new Handler(Looper.getMainLooper());
+        v.setOnTouchListener((vv, e) -> {
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    st[0] = e.getRawX(); st[1] = e.getRawY(); st[2] = plp.x; st[3] = plp.y; moved[0] = false; longed[0] = false;
+                    vv.setPressed(true); vv.invalidate();
+                    if (onLong != null) lh.postDelayed(() -> { if (!moved[0]) { longed[0] = true; vv.setPressed(false); vv.invalidate(); onLong.run(); } }, 500);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = e.getRawX() - st[0], dy = e.getRawY() - st[1];
+                    if (!moved[0] && Math.abs(dx) + Math.abs(dy) > Ui.dp(8)) { moved[0] = true; lh.removeCallbacksAndMessages(null); vv.setPressed(false); vv.invalidate(); }
+                    if (moved[0] && panel != null) { plp.x = (int) (st[2] + dx); plp.y = (int) (st[3] + dy); try { wm.updateViewLayout(panel, plp); } catch (Exception ignored) { } }
+                    return true;
+                case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
+                    lh.removeCallbacksAndMessages(null);
+                    vv.setPressed(false); vv.invalidate();
+                    if (moved[0]) { Store.s.panelX = plp.x; Store.s.panelY = plp.y; Store.save(); }
+                    else if (!longed[0] && e.getAction() == MotionEvent.ACTION_UP && onTap != null) onTap.run();
+                    return true;
+            }
+            return false;
+        });
+    }
+
+    void playPressed() {
+        if (rec != null) { stopRecord(); return; }
+        if (running() || pointsOn) { stopAll(); return; }
+        startPoints();
+    }
+
+    void hidePanel() { closeBar(); }
+
+    void closeBar() {
+        stopAll();
+        if (panel != null) { removeView(panel); panel = null; }
+        removeTargets();
+        closeEditor();
+        Store.s.panel = false; Store.save();
+        changed();
+    }
+
+    // 테마·모양이 바뀌면 다시 그리기
+    void restyle() {
+        if (panel == null) return;
+        Ui.theme(this);
+        compact = Store.s.barLayout >= 2;
+        buildBar();
+        showTargets();
+    }
+
+    void updatePanel() {
+        if (panel == null) return;
+        boolean on = running() || pointsOn;
+        if (rec != null) { pPlay.set("stop"); if (pState != null) pState.setText("녹화 " + recActs.size()); }
+        else {
+            pPlay.set(on ? "stop" : "play");
+            Runner r = runner;
+            if (pState != null) {
+                if (pointsOn) pState.setText(pointCycle + (Store.s.pRepeat > 0 ? "/" + Store.s.pRepeat : "") + "회");
+                else if (r != null && r.alive) pState.setText("고급");
+                else pState.setText(Store.cur.acts.size() + "개");
+            }
+        }
+        boolean keep = Store.s.keepOn && (on || rec != null);
+        int f = plp.flags;
+        plp.flags = keep ? (f | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) : (f & ~WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (f != plp.flags) try { wm.updateViewLayout(panel, plp); } catch (Exception ignored) { }
+    }
+
+    void openApp() { openApp(null); }
+    void openApp(String page) {
+        Intent i = new Intent(this, MainActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        if (page != null) i.putExtra("page", page);
+        startActivity(i);
+    }
+
+    void setPanelVisible(boolean v) {
+        int vis = v ? View.VISIBLE : View.INVISIBLE;
+        if (panel != null) panel.setVisibility(vis);
+        if (tEditor != null) tEditor.setVisibility(vis);
+        for (TView t : tviews) t.setVisibility(v && !targetsHidden ? View.VISIBLE : View.INVISIBLE);
+        if (lines != null) lines.setVisibility(v && !targetsHidden ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    void removeAll() {
+        if (panel != null) { removeView(panel); panel = null; }
+        removeTargets(); closeEditor();
+        removeView(picker); picker = null;
+        removeView(cropper); cropper = null;
+        removeView(recView); recView = null; rec = null;
+    }
+    void removeView(View v) { if (v != null) try { wm.removeView(v); } catch (Exception ignored) { } }
+
+    void barToTop() { if (panel != null) { try { wm.removeView(panel); wm.addView(panel, plp); } catch (Exception ignored) { } } }
+
+    // ---------- 과녁 ----------
+    static int ringPx() { int s = Store.s.targetSize; return Ui.dp(s == 0 ? 22 : s == 2 ? 40 : 30); }
+    static int tickPx() { return Ui.dp(7); }
+    static int tSize() { return ringPx() + tickPx() * 2; }
+
+    void showTargets() {
+        removeTargets();
+        lines = new LinesView(this);
+        llp = fullLp(false);
+        wm.addView(lines, llp);
+        for (Act a : Store.cur.acts) {
+            addTView(a, false);
+            if (T.SWIPE.equals(a.type)) addTView(a, true);
+        }
+        renumber();
+        applyTargetVisibility();
+        barToTop();
+    }
+
+    void removeTargets() {
+        for (TView t : tviews) removeView(t);
+        tviews.clear();
+        if (lines != null) { removeView(lines); lines = null; }
+    }
+
+    void addTView(Act a, boolean end) {
+        TView t = new TView(this, a, end);
+        int s = tSize();
+        t.lp = overlayLp(s, s, !pointsOn);
+        t.lp.x = (end ? a.x2 : a.x) - s / 2; t.lp.y = (end ? a.y2 : a.y) - s / 2;
+        wm.addView(t, t.lp);
+        tviews.add(t);
+    }
+
+    void renumber() {
+        List<Act> acts = Store.cur.acts;
+        for (TView t : tviews) { t.idx = acts.indexOf(t.a) + 1; t.invalidate(); }
+        if (lines != null) lines.invalidate();
+        updatePanel();
+    }
+
+    void applyTargetVisibility() {
+        for (TView t : tviews) t.setVisibility(targetsHidden ? View.INVISIBLE : View.VISIBLE);
+        if (lines != null) lines.setVisibility(targetsHidden ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    void setTargetsTouch(boolean touch) {
+        for (TView t : tviews) {
+            if (touch) t.lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE; else t.lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            try { wm.updateViewLayout(t, t.lp); } catch (Exception ignored) { }
+        }
+    }
+
+    void addTarget(boolean swipe) {
+        if (pointsOn) { toast("실행 중에는 추가할 수 없어요"); return; }
+        if (targetsHidden) { targetsHidden = false; if (pEye != null) pEye.set("eye"); applyTargetVisibility(); }
+        Act a = new Act();
+        int n = Store.cur.acts.size();
+        int off = (n % 6) * Ui.dp(22);
+        if (swipe) { a.type = T.SWIPE; a.x = SW / 2 - Ui.dp(50) + off; a.y = SH * 62 / 100; a.x2 = a.x; a.y2 = SH * 40 / 100; }
+        else { a.type = T.TAP; a.x = SW / 2 - Ui.dp(50) + off; a.y = SH / 2 + off; }
+        a.count = 1; a.ms = 0;
+        Store.cur.acts.add(a);
+        addTView(a, false);
+        if (swipe) addTView(a, true);
+        renumber();
+        barToTop();
+        Store.save(); changed();
+        if (n == 0) toast("과녁을 끌어서 누를 곳에 놓으세요 · 길게 누르면 하나씩 설정");
+    }
+
+    void removeLastTarget() {
+        if (pointsOn) { toast("실행 중에는 지울 수 없어요"); return; }
+        List<Act> acts = Store.cur.acts;
+        if (acts.isEmpty()) { toast("지울 과녁이 없어요"); return; }
+        removeTargetAct(acts.get(acts.size() - 1));
+    }
+
+    void removeTargetAct(Act a) {
+        Store.cur.acts.remove(a);
+        for (int i = tviews.size() - 1; i >= 0; i--) if (tviews.get(i).a == a) { removeView(tviews.get(i)); tviews.remove(i); }
+        renumber(); Store.save(); changed();
+    }
+
+    void quickSave() {
+        Macro cur = Store.cur;
+        if (cur.acts.isEmpty()) { toast("저장할 과녁이 없어요"); return; }
+        Macro target = cur.name == null || cur.name.isEmpty() ? null : Store.findSet(cur.name);
+        if (target == null) {
+            target = new Macro(); target.name = "설정 " + (Store.sets.size() + 1);
+            Store.sets.add(target); cur.name = target.name;
+        }
+        target.acts = new ArrayList<>();
+        for (Act a : cur.acts) target.acts.add(a.copy());
+        Store.save(); changed();
+        toast("「" + target.name + "」에 저장했어요");
+    }
+
+    // 다시 불러오기 (앱에서 설정값 불러올 때)
+    void reloadTargets() { if (panel != null) showTargets(); updatePanel(); }
+
+    class TView extends View {
+        final Act a; final boolean end; int idx; WindowManager.LayoutParams lp;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Handler lh = new Handler(Looper.getMainLooper());
+        float sx, sy; int ox, oy; boolean moved, longed;
+        TView(Context c, Act a, boolean end) { super(c); this.a = a; this.end = end; }
+        @Override protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = ringPx() / 2f, t = tickPx();
+            int fg = Ui.TEXT, halo = (Ui.BG & 0x00FFFFFF) | 0xCC000000;
+            for (int pass = 0; pass < 2; pass++) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setColor(pass == 0 ? halo : fg);
+                p.setStrokeWidth(pass == 0 ? Ui.dp(3.6f) : Ui.dp(1.5f));
+                p.setPathEffect(end && pass == 1 ? new android.graphics.DashPathEffect(new float[]{Ui.dp(3), Ui.dp(2.5f)}, 0) : null);
+                c.drawCircle(cx, cy, r, p);
+                p.setPathEffect(null);
+                c.drawLine(cx, cy - r - t + Ui.dp(1), cx, cy - r + Ui.dp(3), p);
+                c.drawLine(cx, cy + r - Ui.dp(3), cx, cy + r + t - Ui.dp(1), p);
+                c.drawLine(cx - r - t + Ui.dp(1), cy, cx - r + Ui.dp(3), cy, p);
+                c.drawLine(cx + r - Ui.dp(3), cy, cx + r + t - Ui.dp(1), cy, p);
+            }
+            String s = String.valueOf(idx);
+            p.setTextSize(r * (s.length() > 1 ? 0.95f : 1.2f));
+            p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            float tw = p.measureText(s), ty = cy + p.getTextSize() * 0.36f;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.dp(3)); p.setColor(halo); c.drawText(s, cx - tw / 2, ty, p);
+            p.setStyle(Paint.Style.FILL); p.setColor(fg); c.drawText(s, cx - tw / 2, ty, p);
+            if (!end && a.count > 1) {
+                p.setTextSize(Ui.dp(9)); String k = "×" + a.count;
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.dp(2.5f)); p.setColor(halo); c.drawText(k, cx + r * 0.55f, cy - r * 0.55f, p);
+                p.setStyle(Paint.Style.FILL); p.setColor(fg); c.drawText(k, cx + r * 0.55f, cy - r * 0.55f, p);
+            }
+        }
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    sx = e.getRawX(); sy = e.getRawY(); ox = lp.x; oy = lp.y; moved = false; longed = false;
+                    lh.postDelayed(() -> { if (!moved) { longed = true; openEditor(a); } }, 450);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!moved && Math.hypot(e.getRawX() - sx, e.getRawY() - sy) > Ui.dp(6)) { moved = true; lh.removeCallbacksAndMessages(null); }
+                    if (moved && !longed) {
+                        lp.x = (int) (ox + e.getRawX() - sx); lp.y = (int) (oy + e.getRawY() - sy);
+                        try { wm.updateViewLayout(this, lp); } catch (Exception ignored) { }
+                        int s = tSize();
+                        if (end) { a.x2 = lp.x + s / 2; a.y2 = lp.y + s / 2; } else { a.x = lp.x + s / 2; a.y = lp.y + s / 2; }
+                        if (lines != null) lines.invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
+                    lh.removeCallbacksAndMessages(null);
+                    if (moved) {
+                        int[] loc = new int[2]; getLocationOnScreen(loc);
+                        int cx = loc[0] + getWidth() / 2, cy = loc[1] + getHeight() / 2;
+                        if (end) { a.x2 = cx; a.y2 = cy; } else { a.x = cx; a.y = cy; }
+                        Store.save(); changed();
+                        if (lines != null) lines.invalidate();
+                    }
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    // 스와이프 화살표
+    class LinesView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        LinesView(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            int[] loc = new int[2]; getLocationOnScreen(loc);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            int halo = (Ui.BG & 0x00FFFFFF) | 0xCC000000;
+            for (Act a : Store.cur.acts) {
+                if (!T.SWIPE.equals(a.type)) continue;
+                float x1 = a.x - loc[0], y1 = a.y - loc[1], x2 = a.x2 - loc[0], y2 = a.y2 - loc[1];
+                double ang = Math.atan2(y2 - y1, x2 - x1), r = ringPx() / 2.0 + Ui.dp(2);
+                if (Math.hypot(x2 - x1, y2 - y1) < r * 2) continue;
+                float sx = (float) (x1 + Math.cos(ang) * r), sy = (float) (y1 + Math.sin(ang) * r);
+                float ex = (float) (x2 - Math.cos(ang) * r), ey = (float) (y2 - Math.sin(ang) * r);
+                float h = Ui.dp(9);
+                for (int pass = 0; pass < 2; pass++) {
+                    p.setColor(pass == 0 ? halo : Ui.TEXT);
+                    p.setStrokeWidth(pass == 0 ? Ui.dp(4) : Ui.dp(1.6f));
+                    c.drawLine(sx, sy, ex, ey, p);
+                    c.drawLine(ex, ey, (float) (ex - h * Math.cos(ang - 0.5)), (float) (ey - h * Math.sin(ang - 0.5)), p);
+                    c.drawLine(ex, ey, (float) (ex - h * Math.cos(ang + 0.5)), (float) (ey - h * Math.sin(ang + 0.5)), p);
+                }
+            }
+        }
+    }
+
+    // ---------- 과녁 하나 설정 (길게 누르기) ----------
+    void openEditor(Act a) {
+        closeEditor();
+        Ui.theme(this);
+        Context c = this;
+        Settings s = Store.s;
+        boolean sw = T.SWIPE.equals(a.type);
+        LinearLayout box = Ui.vbox(c);
+        box.setBackground(Ui.roundStroke(Ui.BG, 14, Ui.TEXT));
+        box.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(12));
+        int idx = Store.cur.acts.indexOf(a) + 1;
+        box.addView(Ui.text(c, idx + "번 " + (sw ? "스와이프" : "터치") + " 설정", 16, Ui.TEXT, true));
+        box.addView(Ui.sub(c, "0 = 기본값 (앱의 「설정」 값)"));
+        Ui.NumBox hold = Ui.num(c, a.hold, 0, 59000, sw ? 50 : 10, 170);
+        Ui.NumBox wait = Ui.num(c, a.wait, 0, 3600000, 50, 170);
+        Ui.NumBox cnt = Ui.num(c, Math.max(1, a.count), 1, 10000, 1, 170);
+        box.addView(Ui.row(c, (sw ? "스와이프 시간" : "누르는 시간") + " ms (기본 " + (sw ? s.swipeMs : s.clickHold) + ")", hold));
+        box.addView(Ui.row(c, "다음 동작까지 대기 ms (기본 " + s.clickInterval + ")", wait));
+        box.addView(Ui.row(c, "이 지점 반복 횟수", cnt));
+        LinearLayout btns = Ui.hbox(c);
+        TextView del = Ui.btn(c, "삭제", Ui.PANEL), up = Ui.btn(c, "순서 ↑", Ui.PANEL), ok = Ui.btn(c, "닫기", Ui.ACC);
+        btns.addView(del, Ui.weight(1)); btns.addView(up, Ui.weight(1)); btns.addView(ok, Ui.weight(1));
+        box.addView(btns, Ui.lpm(-1, -2, 0, 10, 0, 0));
+        Runnable commit = () -> { a.hold = hold.value; a.wait = wait.value; a.count = cnt.value; Store.save(); renumber(); changed(); };
+        hold.onChange = commit; wait.onChange = commit; cnt.onChange = commit;
+        ok.setOnClickListener(v -> closeEditor());
+        del.setOnClickListener(v -> { closeEditor(); removeTargetAct(a); });
+        up.setOnClickListener(v -> {
+            List<Act> acts = Store.cur.acts; int i = acts.indexOf(a);
+            if (i > 0) { acts.remove(i); acts.add(i - 1, a); Store.save(); renumber(); changed(); }
+            closeEditor(); openEditor(a);
+        });
+        WindowManager.LayoutParams lp = overlayLp(Math.min(SW - Ui.dp(24), Ui.dp(330)), -2, true);
+        lp.x = (SW - lp.width) / 2; lp.y = SH / 4;
+        tEditor = box;
+        wm.addView(box, lp);
+    }
+    void closeEditor() { if (tEditor != null) { removeView(tEditor); tEditor = null; } }
+
+    // ---------- 과녁 실행 ----------
+    volatile boolean pointsOn; volatile int pointCycle;
+    Thread pointTh;
+
+    void startPoints() {
+        List<Act> acts = new ArrayList<>(Store.cur.acts);
+        if (acts.isEmpty()) { toast("＋를 눌러 누를 곳(과녁)을 먼저 추가하세요"); return; }
+        stopMacro();
+        closeEditor();
+        pointsOn = true; pointCycle = 0;
+        setTargetsTouch(false);
+        updatePanel(); changed();
+        pointTh = new Thread(() -> {
+            Settings s = Store.s;
+            try {
+                outer:
+                while (pointsOn) {
+                    for (Act a : acts) {
+                        int n = Math.max(1, a.count);
+                        for (int k = 0; k < n; k++) {
+                            if (!pointsOn) break outer;
+                            int j = s.clickJitter;
+                            int dx = j > 0 ? rnd.nextInt(j * 2 + 1) - j : 0, dy = j > 0 ? rnd.nextInt(j * 2 + 1) - j : 0;
+                            if (T.SWIPE.equals(a.type)) path(new int[]{a.x + dx, a.x2 + dx}, new int[]{a.y + dy, a.y2 + dy}, a.hold > 0 ? a.hold : s.swipeMs);
+                            else tap(a.x + dx, a.y + dy, Math.max(1, a.hold > 0 ? a.hold : s.clickHold));
+                            long w = (a.wait > 0 ? a.wait : s.clickInterval) + (s.clickRand > 0 ? rnd.nextInt(s.clickRand + 1) : 0);
+                            Thread.sleep(Math.max(1, w));
+                        }
+                    }
+                    pointCycle++;
+                    main.post(this::updatePanel);
+                    if (s.pRepeat > 0 && pointCycle >= s.pRepeat) break;
+                }
+            } catch (InterruptedException ignored) { }
+            pointsOn = false;
+            main.post(() -> { setTargetsTouch(true); updatePanel(); changed(); });
+        }, "points");
+        pointTh.start();
+    }
+
+    void stopPoints() { pointsOn = false; if (pointTh != null) pointTh.interrupt(); }
+
+    // ===================== 좌표 따기 =====================
+    View picker;
+    void pick(PickCb cb) {
+        if (picker != null) return;
+        closeEditor();
+        PickView v = new PickView(this);
+        v.cb = cb;
+        picker = v;
+        wm.addView(v, fullLp(true));
+        setPanelVisible(false);
+    }
+
+    class PickView extends View {
+        PickCb cb; float fx = -1, fy = -1;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        PickView(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            c.drawColor(0x22000000);
+            p.setTextSize(Ui.dp(15)); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            String hint = fx < 0 ? "원하는 위치를 누르세요  (취소: 이 글자 누르기)" : "손을 떼면 이 위치로 정해져요";
+            float tw = p.measureText(hint);
+            int[] loc = new int[2]; getLocationOnScreen(loc);
+            float cx = getWidth() / 2f, top = Ui.dp(90);
+            p.setColor((Ui.BG & 0x00FFFFFF) | 0xEE000000); c.drawRoundRect(new RectF(cx - tw / 2 - Ui.dp(16), top, cx + tw / 2 + Ui.dp(16), top + Ui.dp(44)), Ui.dp(12), Ui.dp(12), p);
+            p.setColor(Ui.TEXT); c.drawText(hint, cx - tw / 2, top + Ui.dp(28), p);
+            if (fx >= 0) {
+                float x = fx - loc[0], y = fy - loc[1];
+                p.setColor(Ui.TEXT); p.setStrokeWidth(Ui.dp(2));
+                c.drawLine(x - Ui.dp(40), y, x - Ui.dp(8), y, p); c.drawLine(x + Ui.dp(8), y, x + Ui.dp(40), y, p);
+                c.drawLine(x, y - Ui.dp(40), x, y - Ui.dp(8), p); c.drawLine(x, y + Ui.dp(8), x, y + Ui.dp(40), p);
+                String s = (int) fx + ", " + (int) fy;
+                p.setTextSize(Ui.dp(14));
+                float w = p.measureText(s);
+                float ty = y > Ui.dp(120) ? y - Ui.dp(56) : y + Ui.dp(48);
+                p.setColor(0xEE000000); c.drawRoundRect(new RectF(x - w / 2 - Ui.dp(8), ty - Ui.dp(20), x + w / 2 + Ui.dp(8), ty + Ui.dp(8)), Ui.dp(6), Ui.dp(6), p);
+                p.setColor(Color.WHITE); c.drawText(s, x - w / 2, ty, p);
+            }
+        }
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            float rx = e.getRawX(), ry = e.getRawY();
+            if (e.getAction() == MotionEvent.ACTION_DOWN && fx < 0) {
+                int[] loc = new int[2]; getLocationOnScreen(loc);
+                float yy = ry - loc[1];
+                if (yy > Ui.dp(90) && yy < Ui.dp(134) && Math.abs(rx - loc[0] - getWidth() / 2f) < Ui.dp(180)) { finish(false); return true; }
+            }
+            fx = rx; fy = ry; invalidate();
+            if (e.getAction() == MotionEvent.ACTION_UP) finish(true);
+            return true;
+        }
+        void finish(boolean ok) {
+            removeView(this); picker = null;
+            if (!ok) { setPanelVisible(true); return; }
+            final int x = Math.round(fx), y = Math.round(fy);
+            new Thread(() -> {
+                try { Thread.sleep(250); } catch (InterruptedException ignored) { }
+                Shot s = shot();
+                int col = s == null ? 0 : s.at(x, y);
+                main.post(() -> { setPanelVisible(true); if (cb != null) cb.done(x, y, col); });
+            }).start();
+        }
+    }
+
+    // ===================== 영역 고르기 / 그림 자르기 =====================
+    View cropper;
+    void crop(boolean save, CropCb cb) {
+        if (cropper != null) return;
+        closeEditor();
+        setPanelVisible(false);
+        new Thread(() -> {
+            try { Thread.sleep(450); } catch (InterruptedException ignored) { }
+            Shot s = shot(true);
+            main.post(() -> {
+                if (s == null || s.bmp == null) { setPanelVisible(true); toast("화면을 못 찍었어요"); if (cb != null) cb.done(null, null); return; }
+                CropView v = new CropView(this, s.bmp, save, cb);
+                cropper = v;
+                wm.addView(v, fullLp(true));
+            });
+        }).start();
+    }
+
+    class CropView extends FrameLayout {
+        final Bitmap bmp; final boolean save; final CropCb cb;
+        float ax, ay, bx, by; boolean has;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final LinearLayout bar;
+        CropView(Context c, Bitmap b, boolean save, CropCb cb) {
+            super(c);
+            bmp = b; this.save = save; this.cb = cb;
+            setWillNotDraw(false);
+            bar = Ui.hbox(c);
+            bar.setBackground(Ui.roundStroke(Ui.BG, 14, Ui.TEXT));
+            bar.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(8));
+            TextView ok = Ui.btn(c, save ? "✔ 저장" : "✔ 이 영역", Ui.ACC);
+            TextView again = Ui.btn(c, "다시", Ui.LINE);
+            TextView no = Ui.btn(c, "✕ 취소", Ui.LINE);
+            bar.addView(ok, Ui.lpm(-2, -2, 4, 0, 4, 0)); bar.addView(again, Ui.lpm(-2, -2, 4, 0, 4, 0)); bar.addView(no, Ui.lpm(-2, -2, 4, 0, 4, 0));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            lp.bottomMargin = Ui.dp(70);
+            addView(bar, lp);
+            bar.setVisibility(GONE);
+            ok.setOnClickListener(v -> done(true));
+            again.setOnClickListener(v -> { has = false; bar.setVisibility(GONE); invalidate(); });
+            no.setOnClickListener(v -> done(false));
+        }
+        Rect sel() {
+            return new Rect((int) Math.min(ax, bx), (int) Math.min(ay, by), (int) Math.max(ax, bx), (int) Math.max(ay, by));
+        }
+        @Override protected void onDraw(Canvas c) {
+            int[] loc = new int[2]; getLocationOnScreen(loc);
+            c.save(); c.translate(-loc[0], -loc[1]);
+            c.drawBitmap(bmp, 0, 0, null);
+            p.setColor(0x88000000);
+            Rect r = sel();
+            if (has || (ax != bx)) {
+                c.save(); c.clipOutRect(r); c.drawRect(0, 0, bmp.getWidth(), bmp.getHeight(), p); c.restore();
+                p.setColor(Ui.ACC); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.dp(2)); c.drawRect(r, p); p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.WHITE); p.setTextSize(Ui.dp(13));
+                c.drawText(r.width() + " × " + r.height(), r.left, Math.max(Ui.dp(14), r.top - Ui.dp(6)), p);
+            } else c.drawRect(0, 0, bmp.getWidth(), bmp.getHeight(), p);
+            c.restore();
+            if (!has) {
+                String hint = save ? "찾을 그림 부분을 손가락으로 드래그하세요" : "찾을 영역을 드래그하세요";
+                p.setTextSize(Ui.dp(15)); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                float tw = p.measureText(hint), cx = getWidth() / 2f, top = Ui.dp(90);
+                p.setColor((Ui.BG & 0x00FFFFFF) | 0xEE000000); c.drawRoundRect(new RectF(cx - tw / 2 - Ui.dp(16), top, cx + tw / 2 + Ui.dp(16), top + Ui.dp(44)), Ui.dp(12), Ui.dp(12), p);
+                p.setColor(Ui.TEXT); c.drawText(hint, cx - tw / 2, top + Ui.dp(28), p);
+            }
+        }
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (has) return true;
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN: ax = bx = e.getRawX(); ay = by = e.getRawY(); break;
+                case MotionEvent.ACTION_MOVE: bx = e.getRawX(); by = e.getRawY(); break;
+                case MotionEvent.ACTION_UP:
+                    bx = e.getRawX(); by = e.getRawY();
+                    Rect r = sel();
+                    if (r.width() > Ui.dp(6) && r.height() > Ui.dp(6)) { has = true; bar.setVisibility(VISIBLE); }
+                    else { ax = bx; ay = by; }
+                    break;
+            }
+            invalidate();
+            return true;
+        }
+        void done(boolean ok) {
+            removeView(this); cropper = null;
+            setPanelVisible(true);
+            String path = null; Rect r = null;
+            if (ok) {
+                r = sel();
+                r.intersect(0, 0, bmp.getWidth(), bmp.getHeight());
+                if (save && r.width() > 0 && r.height() > 0) {
+                    try {
+                        Bitmap part = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height());
+                        File f = new File(Store.imageDir(), "img_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.KOREA).format(new Date()) + ".png");
+                        try (FileOutputStream o = new FileOutputStream(f)) { part.compress(Bitmap.CompressFormat.PNG, 100, o); }
+                        part.recycle();
+                        path = f.getAbsolutePath();
+                    } catch (Exception e) { toast("저장 실패"); }
+                }
+            }
+            bmp.recycle();
+            if (cb != null) cb.done(path, ok ? r : null);
+        }
+    }
+
+    // ===================== 녹화 =====================
+    View recView; WindowManager.LayoutParams rlp;
+    Macro rec;
+    final List<Act> recActs = new ArrayList<>();
+    long lastUp;
+
+    void startRecord(Macro m) {
+        if (m == null) { m = new Macro(); m.name = "녹화 " + (Store.macros.size() + 1); Store.macros.add(m); Store.s.selected = Store.macros.size() - 1; }
+        stopAll();
+        rec = m; recActs.clear(); lastUp = 0;
+        RecView v = new RecView(this);
+        recView = v;
+        rlp = fullLp(true);
+        wm.addView(v, rlp);
+        // 막대를 녹화막 위로 (■로 끝내기)
+        if (panel == null) showPanel();
+        barToTop();
+        updatePanel();
+        toast("녹화 시작! 평소처럼 터치하세요. 끝내려면 막대의 ■");
+    }
+
+    void stopRecord() {
+        removeView(recView); recView = null;
+        Macro m = rec; rec = null;
+        if (m != null && !recActs.isEmpty()) { m.acts.addAll(recActs); Store.save(); }
+        toast("녹화 끝: " + recActs.size() + "개 동작 추가");
+        recActs.clear();
+        updatePanel(); changed();
+    }
+
+    class RecView extends View {
+        final List<int[]> pts = new ArrayList<>();
+        long down, lastPt;
+        float maxD;
+        boolean busy;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        RecView(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            p.setColor((Ui.TEXT & 0x00FFFFFF) | 0x0A000000); c.drawRect(0, 0, getWidth(), getHeight(), p);
+            p.setColor(Ui.TEXT); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.dp(3));
+            c.drawRect(Ui.dp(1), Ui.dp(1), getWidth() - Ui.dp(1), getHeight() - Ui.dp(1), p);
+            p.setStyle(Paint.Style.FILL);
+            if (pts.size() > 1) {
+                int[] loc = new int[2]; getLocationOnScreen(loc);
+                p.setColor((Ui.TEXT & 0x00FFFFFF) | 0x99000000); p.setStrokeWidth(Ui.dp(4));
+                for (int i = 1; i < pts.size(); i++) c.drawLine(pts.get(i - 1)[0] - loc[0], pts.get(i - 1)[1] - loc[1], pts.get(i)[0] - loc[0], pts.get(i)[1] - loc[1], p);
+            }
+        }
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (busy) return true;
+            int x = (int) e.getRawX(), y = (int) e.getRawY();
+            long t = System.currentTimeMillis();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pts.clear(); pts.add(new int[]{x, y}); down = t; lastPt = t; maxD = 0;
+                    if (lastUp > 0) {
+                        long gap = t - lastUp;
+                        if (gap >= Store.s.recMin) { Act d = new Act(); d.type = T.DELAY; d.ms = (int) Math.min(gap, 3600000); recActs.add(d); }
+                    }
+                    break;
+                case MotionEvent.ACTION_MOVE: {
+                    int[] f = pts.get(0);
+                    maxD = Math.max(maxD, (float) Math.hypot(x - f[0], y - f[1]));
+                    int[] l = pts.get(pts.size() - 1);
+                    if (t - lastPt >= 16 && Math.hypot(x - l[0], y - l[1]) >= Ui.dp(3)) { pts.add(new int[]{x, y}); lastPt = t; invalidate(); }
+                    break;
+                }
+                case MotionEvent.ACTION_UP: {
+                    pts.add(new int[]{x, y});
+                    int dur = (int) Math.max(1, t - down);
+                    Act a = new Act();
+                    int[] f = pts.get(0);
+                    if (maxD < Ui.dp(12)) {
+                        if (dur < 450) { a.type = T.TAP; a.x = f[0]; a.y = f[1]; a.count = 1; }
+                        else { a.type = T.LONG; a.x = f[0]; a.y = f[1]; a.ms = dur; }
+                    } else {
+                        a.type = T.SWIPE; a.x = f[0]; a.y = f[1]; a.x2 = x; a.y2 = y; a.ms = Math.max(60, dur);
+                        StringBuilder sb = new StringBuilder();
+                        int n = pts.size(), stepN = Math.max(1, n / 60);
+                        for (int i = 0; i < n; i += stepN) sb.append(pts.get(i)[0]).append(',').append(pts.get(i)[1]).append(';');
+                        sb.append(x).append(',').append(y);
+                        a.text = sb.toString();
+                    }
+                    recActs.add(a);
+                    updatePanel();
+                    replay(a);
+                    break;
+                }
+                case MotionEvent.ACTION_CANCEL: pts.clear(); break;
+            }
+            return true;
+        }
+        // 녹화한 터치를 진짜 앱에도 전달
+        void replay(Act a) {
+            busy = true;
+            rlp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            try { wm.updateViewLayout(this, rlp); } catch (Exception ignored) { }
+            GestureDescription g;
+            int dur;
+            if (T.SWIPE.equals(a.type)) { int[][] pp = Runner.parsePath(a); g = pathG(pp[0], pp[1], a.ms); dur = a.ms; }
+            else { dur = T.LONG.equals(a.type) ? a.ms : 40; g = tapG(a.x, a.y, dur); }
+            final View self = this;
+            Runnable back = () -> {
+                busy = false; pts.clear(); invalidate();
+                lastUp = System.currentTimeMillis();
+                if (recView != self) return;
+                rlp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                try { wm.updateViewLayout(self, rlp); } catch (Exception ignored) { }
+            };
+            main.postDelayed(() -> {
+                boolean ok = dispatchGesture(g, new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription d) { main.postDelayed(back, 60); }
+                    @Override public void onCancelled(GestureDescription d) { main.postDelayed(back, 60); }
+                }, main);
+                if (!ok) back.run();
+            }, 40);
+        }
+    }
+
+    // ===================== 자동 시작 감시 =====================
+    final HashMap<Macro, Long> lastTrig = new HashMap<>();
+    void startWatcher() {
+        Thread t = new Thread(() -> {
+            int tick = 0;
+            while (I == this) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                tick++;
+                if (!Store.s.watch || running() || rec != null || pointsOn) continue;
+                try {
+                    String hm = new SimpleDateFormat("HH:mm", Locale.KOREA).format(new Date());
+                    Shot shot = null;
+                    for (Macro m : new ArrayList<>(Store.macros)) {
+                        if (!m.enabled || m.trig == 0) continue;
+                        Long lt = lastTrig.get(m);
+                        long now = System.currentTimeMillis();
+                        if (lt != null && now - lt < (m.trig == 1 ? 61000 : 3000)) continue;
+                        boolean go = false;
+                        if (m.trig == 1) go = hm.equals(m.trigTime == null ? "" : m.trigTime.trim());
+                        else if (tick % 2 == 0) {
+                            if (shot == null) shot = shot();
+                            if (shot == null) continue;
+                            if (m.trig == 2) go = Finder.near(shot.at(m.tx, m.ty), m.trgb, m.ttol);
+                            else if (m.trig == 3) go = Finder.findImage(shot, Finder.load(m.tpath), new Rect(0, 0, shot.w, shot.h), m.tthr, 30) != null;
+                        }
+                        if (go) {
+                            lastTrig.put(m, now);
+                            main.post(() -> { toast("⏰ 자동 시작: " + m.name); startMacro(m); });
+                            break;
+                        }
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }, "watch");
+        t.setDaemon(true);
+        t.start();
+    }
+}

@@ -1,0 +1,991 @@
+package com.chiro.macropro;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.AdapterView;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.function.Consumer;
+
+public class MainActivity extends Activity {
+    final Handler h = new Handler(Looper.getMainLooper());
+    FrameLayout content;
+    TextView status;
+    String page = "list";
+    Macro editing;
+    int scrollY;
+    ScrollView curScroll;
+
+    TextView title, backBtn;
+    LinearLayout root;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Ui.init(this);
+        Store.load(this);
+        Ui.theme(this);
+        buildShell();
+        String pg = getIntent() == null ? null : getIntent().getStringExtra("page");
+        go(pg != null ? pg : "home");
+        handleIntent(getIntent());
+        int nowH = (int) (System.currentTimeMillis() / 3600000L);
+        if (Store.s.autoUpdate && nowH - Store.s.lastUpdateCheck >= 12) h.postDelayed(() -> Updater.check(this, false), 1500);
+    }
+
+    void buildShell() {
+        Window w = getWindow();
+        w.setStatusBarColor(Ui.BG);
+        w.setNavigationBarColor(Ui.BG);
+        int flags = 0;
+        if (!Ui.dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        w.getDecorView().setSystemUiVisibility(flags);
+        root = Ui.vbox(this);
+        root.setBackgroundColor(Ui.BG);
+        LinearLayout head = Ui.hbox(this);
+        head.setBackgroundColor(Ui.BG);
+        head.setPadding(Ui.dp(8), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+        backBtn = Ui.text(this, "←", 24, Ui.TEXT, true);
+        backBtn.setGravity(Gravity.CENTER);
+        backBtn.setOnClickListener(v -> onBackPressed());
+        head.addView(backBtn, Ui.lp(Ui.dp(44), Ui.dp(44)));
+        title = Ui.text(this, "매크로 PRO", 20, Ui.TEXT, true);
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        status = Ui.chip(this, "", Ui.PANEL2);
+        head.addView(status);
+        root.addView(head);
+        View line = new View(this); line.setBackgroundColor(Ui.LINE);
+        root.addView(line, Ui.lp(-1, Math.max(1, Ui.dp(0.6f))));
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+    }
+
+    // 테마 바꾸면 다시 그리기
+    void retheme() {
+        Ui.theme(this);
+        String pg = page;
+        buildShell();
+        page = "";
+        go(pg);
+        if (Svc.I != null) Svc.I.restyle();
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (Store.s.theme == 0) retheme();
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i); setIntent(i);
+        String pg = i.getStringExtra("page");
+        if (pg != null) go(pg);
+        handleIntent(i);
+    }
+
+    void handleIntent(Intent i) {
+        if (i == null) return;
+        if (Updater.ACTION_INSTALL.equals(i.getAction())) { Updater.onResult(this, i); return; }
+        Uri u = null;
+        if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
+        else if (Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (u != null) { importUri(u); i.setAction(Intent.ACTION_MAIN); }
+    }
+
+    // ===================== 파일 내보내기·불러오기 =====================
+    static final int REQ_EXPORT = 11, REQ_IMPORT = 13;
+    java.util.List<Macro> pendingExport;
+
+    String pendingKind = "macros";
+    void exportFile(java.util.List<Macro> list, String fileName) { exportFile(list, fileName, "macros"); }
+    void exportFile(java.util.List<Macro> list, String fileName, String kind) {
+        if (list.isEmpty()) { toast("내보낼 게 없어요"); return; }
+        pendingExport = new java.util.ArrayList<>(list);
+        pendingKind = kind;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, fileName);
+        try { startActivityForResult(i, REQ_EXPORT); } catch (Exception e) { toast("파일 저장 화면을 열 수 없어요"); }
+    }
+
+    void importFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
+        try { startActivityForResult(i, REQ_IMPORT); } catch (Exception e) { toast("파일 고르기 화면을 열 수 없어요"); }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri u = data.getData();
+        if (req == REQ_EXPORT && pendingExport != null) {
+            try (java.io.OutputStream o = getContentResolver().openOutputStream(u, "wt")) {
+                o.write(Backup.build(pendingExport, true, pendingKind).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                toast("✔ " + pendingExport.size() + "개를 파일로 저장했어요");
+            } catch (Exception e) { toast("저장 실패"); }
+            pendingExport = null;
+        } else if (req == REQ_IMPORT) importUri(u);
+    }
+
+    void importUri(Uri u) {
+        String text;
+        try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384]; int n;
+            while ((n = in.read(buf)) > 0) { b.write(buf, 0, n); if (b.size() > 50_000_000) break; }
+            text = b.toString("UTF-8");
+        } catch (Exception e) { toast("파일을 읽을 수 없어요"); return; }
+        importText(text);
+    }
+
+    void importText(String text) {
+        Backup.Result r = Backup.parse(text, Store.imageDir());
+        if (r.macros.isEmpty()) { toast("매크로 파일이 아니에요"); return; }
+        boolean sets = "sets".equals(r.kind);
+        java.util.List<Macro> target = sets ? Store.sets : Store.macros;
+        String what = sets ? "과녁 설정" : "고급 매크로";
+        StringBuilder names = new StringBuilder();
+        for (int k = 0; k < r.macros.size() && k < 8; k++) names.append("· ").append(r.macros.get(k).name).append("\n");
+        if (r.macros.size() > 8) names.append("… 외 ").append(r.macros.size() - 8).append("개\n");
+        new AlertDialog.Builder(this, Ui.dlgAlert())
+                .setTitle(what + " " + r.macros.size() + "개를 찾았어요" + (r.images > 0 ? " (그림 " + r.images + "개)" : ""))
+                .setMessage(names.toString() + "\n지금 있는 " + what + "는 " + target.size() + "개예요.")
+                .setPositiveButton("추가하기", (d, w) -> {
+                    for (Macro m : r.macros) { if (sets) m.name = uniqueSet(m.name); target.add(m); }
+                    Store.save(); toast(r.macros.size() + "개 추가했어요"); go(sets ? "saved" : "list");
+                })
+                .setNeutralButton("전부 바꾸기", (d, w) -> confirm("지금 있는 " + what + " " + target.size() + "개를 지우고 바꿀까요?", () -> {
+                    if (Svc.I != null && !sets) Svc.I.stopAll();
+                    target.clear(); target.addAll(r.macros); if (!sets) Store.s.selected = 0; Store.save();
+                    toast("바꿨어요"); go(sets ? "saved" : "list"); }))
+                .setNegativeButton("취소", null).show();
+    }
+
+    String uniqueSet(String n) {
+        if (Store.findSet(n) == null) return n;
+        for (int k = 2; ; k++) if (Store.findSet(n + " (" + k + ")") == null) return n + " (" + k + ")";
+    }
+
+    static String stamp() { return new java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.KOREA).format(new java.util.Date()); }
+    static String safeName(String s) { return s.replaceAll("[\\\\/:*?\"<>|]", "_"); }
+
+    @Override protected void onResume() {
+        super.onResume();
+        Svc.onChange = this::refreshSoft;
+        refreshSoft();
+        if (!page.equals("edit")) render();
+    }
+
+    @Override protected void onPause() { super.onPause(); Store.save(); }
+
+    @Override public void onBackPressed() {
+        if (page.equals("edit")) { Store.save(); go("list"); return; }
+        if (!page.equals("home")) { go("home"); return; }
+        super.onBackPressed();
+    }
+
+    void refreshSoft() {
+        Svc s = Svc.I;
+        boolean act = s != null && (s.rec != null || s.running() || s.pointsOn);
+        if (s == null) status.setText("권한 꺼짐");
+        else if (s.rec != null) status.setText("● 녹화 중");
+        else if (s.running() || s.pointsOn) status.setText("▶ 실행 중");
+        else status.setText(s.barShown() ? "막대 켜짐" : "준비됨");
+        status.setBackground(act ? Ui.round(Ui.ACC, 20) : Ui.roundStroke(Ui.BG, 20, Ui.LINE));
+        status.setTextColor(act ? Ui.ON_ACC : Ui.TEXT);
+        if (page.equals("home") || page.equals("list") || page.equals("saved")) h.post(this::render);
+    }
+
+    void go(String p) {
+        if (curScroll != null && p.equals(page)) scrollY = curScroll.getScrollY(); else scrollY = 0;
+        page = p;
+        String t;
+        switch (p) {
+            case "points": t = "설정"; break;
+            case "saved": t = "설정값 저장"; break;
+            case "custom": t = "사용자 정의"; break;
+            case "list": t = "고급 매크로"; break;
+            case "edit": t = "매크로 편집"; break;
+            case "set": t = "권한 · 앱 정보"; break;
+            case "help": t = "사용법"; break;
+            default: t = "매크로 PRO";
+        }
+        title.setText(t);
+        backBtn.setVisibility(p.equals("home") ? View.GONE : View.VISIBLE);
+        title.setPadding(p.equals("home") ? Ui.dp(10) : 0, 0, 0, 0);
+        render();
+    }
+
+    void render() {
+        if (curScroll != null) scrollY = curScroll.getScrollY();
+        content.removeAllViews();
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = Ui.vbox(this);
+        box.setPadding(0, Ui.dp(8), 0, Ui.dp(24));
+        sv.addView(box);
+        content.addView(sv);
+        curScroll = sv;
+        switch (page) {
+            case "home": pageHome(box); break;
+            case "points": pagePoints(box); break;
+            case "saved": pageSaved(box); break;
+            case "custom": pageCustom(box); break;
+            case "list": pageList(box); break;
+            case "edit": pageEdit(box); break;
+            case "set": pageSet(box); break;
+            default: pageHelp(box); break;
+        }
+        final int y = scrollY;
+        sv.post(() -> sv.scrollTo(0, y));
+    }
+
+    boolean need() {
+        if (Svc.I == null) { Toast.makeText(this, "먼저 [설정]에서 접근성 권한을 켜 주세요", Toast.LENGTH_LONG).show(); go("set"); return false; }
+        return true;
+    }
+
+    // ===================== 권한 안내 카드 =====================
+    View permCard() {
+        LinearLayout c = Ui.card(this, "처음 한 번만: 권한 켜기");
+        c.setBackground(Ui.roundStroke(Ui.PANEL, 16, Ui.WARN));
+        c.addView(Ui.text(this, "터치를 대신 해 주려면 접근성 권한이 필요해요.", 14, Ui.TEXT, false));
+        c.addView(Ui.text(this,
+                "1. 아래 「접근성 설정 열기」 → 설치된 앱 → 매크로 PRO → 켜기\n" +
+                "2. 「제한된 설정」이라고 막히면: 「앱 정보 열기」 → 오른쪽 위 ⋮ → 「제한된 설정 허용」 후 1번 다시", 13, Ui.SUB, false));
+        LinearLayout r = Ui.hbox(this);
+        TextView a = Ui.btn(this, "접근성 설정 열기", Ui.ACC);
+        a.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        TextView i = Ui.btn(this, "앱 정보 열기", Ui.LINE);
+        i.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        r.addView(a, Ui.weight(1)); r.addView(i, Ui.weight(1));
+        c.addView(r, Ui.lpm(-1, -2, 0, 8, 0, 0));
+        return c;
+    }
+
+    // ===================== 매크로 목록 =====================
+    void pageList(LinearLayout box) {
+        if (Svc.I == null) box.addView(permCard(), Ui.cardLp());
+        LinearLayout top = Ui.hbox(this);
+        TextView add = Ui.btn(this, "+ 새 매크로", Ui.ACC);
+        add.setOnClickListener(v -> {
+            Macro m = new Macro(); m.name = "매크로 " + (Store.macros.size() + 1);
+            Store.macros.add(m); Store.s.selected = Store.macros.size() - 1; Store.save();
+            editing = m; go("edit");
+        });
+        TextView imp = Ui.btn(this, "📂 불러오기", Ui.LINE);
+        imp.setOnClickListener(v -> new AlertDialog.Builder(this, Ui.dlgAlert())
+                .setItems(new String[]{"📂 파일에서 불러오기", "📋 복사한 글에서 불러오기"}, (d, w) -> { if (w == 0) importFile(); else importClip(); }).show());
+        top.addView(add, Ui.weight(1)); top.addView(imp, Ui.weight(1));
+        box.addView(top, Ui.lpm(-1, -2, 9, 4, 9, 4));
+        box.addView(tip("조건·이미지 찾기·녹화가 들어가는 매크로예요. ▶를 누르면 1초 뒤 실행되고, 멈출 땐 도구 막대의 ■. 카드를 누르면 편집해요."), Ui.lpm(-1, -2, 14, 0, 14, 4));
+
+        Svc s = Svc.I;
+        for (int i = 0; i < Store.macros.size(); i++) {
+            final int idx = i;
+            Macro m = Store.macros.get(i);
+            boolean sel = i == Store.s.selected;
+            boolean run = s != null && s.running() && s.runner != null && s.runner.m == m;
+            LinearLayout c = Ui.card(this, null);
+            c.setBackground(Ui.roundStroke(Ui.BG, 14, run ? Ui.TEXT : Ui.LINE));
+            LinearLayout r = Ui.hbox(this);
+            LinearLayout info = Ui.vbox(this);
+            info.addView(Ui.text(this, m.name, 16, Ui.TEXT, true));
+            String sub = "동작 " + m.acts.size() + "개 · 반복 " + (m.repeat == 0 ? "무한" : m.repeat + "번");
+            if (m.trig == 1) sub += " · ⏰ " + m.trigTime;
+            if (m.trig == 2) sub += " · 🎨 색 보이면 시작";
+            if (m.trig == 3) sub += " · 🖼 그림 보이면 시작";
+            if (m.onlyName != null && !m.onlyName.isEmpty()) sub += " · " + m.onlyName + "에서만";
+            info.addView(Ui.sub(this, sub));
+            r.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView play = Ui.btn(this, run ? "■" : "▶", run ? Ui.BAD : Ui.GOOD);
+            play.setTextSize(18);
+            play.setOnClickListener(v -> {
+                if (!need()) return;
+                Store.s.selected = idx; Store.save();
+                if (run) { Svc.I.stopMacro(); return; }
+                startOutside(() -> Svc.I.startMacro(m), "1초 뒤 시작해요");
+            });
+            r.addView(play, Ui.lp(Ui.dp(56), Ui.dp(48)));
+            c.addView(r);
+            c.setOnClickListener(v -> { Store.s.selected = idx; Store.save(); if (Svc.I != null) Svc.I.updatePanel(); editing = m; go("edit"); });
+            box.addView(c, Ui.cardLp());
+        }
+        if (Store.macros.isEmpty()) box.addView(tip("아직 매크로가 없어요. 「+ 새 매크로」를 누르세요."), Ui.lpm(-1, -2, 14, 20, 14, 4));
+    }
+
+    TextView tip(String s) { TextView t = Ui.sub(this, s); t.setTextSize(13); return t; }
+
+    // 앱을 뒤로 보내고 잠시 뒤 실행
+    void startOutside(Runnable r, String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        moveTaskToBack(true);
+        h.postDelayed(() -> { if (Svc.I != null) r.run(); }, 1000);
+    }
+
+    void importClip() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            ClipData d = cm.getPrimaryClip();
+            String s = d == null || d.getItemCount() == 0 ? "" : String.valueOf(d.getItemAt(0).coerceToText(this));
+            if (Backup.parse(s, null).macros.isEmpty()) { Toast.makeText(this, "클립보드에 매크로가 없어요. 「글로 복사」한 내용을 복사한 뒤 눌러 주세요.", Toast.LENGTH_LONG).show(); return; }
+            importText(s);
+        } catch (Exception e) { Toast.makeText(this, "가져오기 실패", Toast.LENGTH_SHORT).show(); }
+    }
+
+    void copyText(String label, String s) {
+        try { ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(label, s)); } catch (Exception ignored) { }
+    }
+
+    // ===================== 매크로 편집 =====================
+    void pageEdit(LinearLayout box) {
+        Macro m = editing;
+        if (m == null || !Store.macros.contains(m)) { go("list"); return; }
+        LinearLayout top = Ui.hbox(this);
+        TextView back = Ui.btn(this, "← 목록", Ui.LINE);
+        back.setOnClickListener(v -> { Store.save(); go("list"); });
+        TextView more = Ui.btn(this, "⋮ 더보기", Ui.LINE);
+        more.setOnClickListener(v -> new AlertDialog.Builder(this, Ui.dlgAlert())
+                .setItems(new String[]{"매크로 복사본 만들기", "💾 파일로 내보내기", "📋 글로 복사 (그림 빼고)", "동작 전부 지우기", "매크로 삭제"}, (d, w) -> {
+                    if (w == 0) { Macro c = m.copy(); c.name = m.name + " 복사"; Store.macros.add(Store.macros.indexOf(m) + 1, c); Store.save(); editing = c; render(); toast("복사본을 만들었어요"); }
+                    else if (w == 1) exportFile(java.util.Collections.singletonList(m), safeName(m.name) + ".json");
+                    else if (w == 2) { copyText("매크로", Backup.build(java.util.Collections.singletonList(m), false, "macros")); toast("복사됐어요. 카톡 등에 붙여 넣어 보관·공유하세요."); }
+                    else if (w == 3) confirm("동작을 전부 지울까요?", () -> { m.acts.clear(); Store.save(); render(); });
+                    else confirm("\"" + m.name + "\" 매크로를 지울까요?", () -> { Store.macros.remove(m); Store.s.selected = 0; Store.save(); go("list"); });
+                }).show());
+        top.addView(back, Ui.lpm(-2, -2, 0, 0, 8, 0));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        top.addView(more);
+        box.addView(top, Ui.lpm(-1, -2, 12, 2, 12, 4));
+
+        // --- 설정 ---
+        LinearLayout c = Ui.card(this, "매크로 설정");
+        EditText name = Ui.edit(this, m.name, "이름");
+        name.addTextChangedListener(watcher(s -> { m.name = s; Store.save(); }));
+        c.addView(Ui.row(this, "이름", name));
+        ((LinearLayout.LayoutParams) name.getLayoutParams()).width = -1;
+        Ui.NumBox rep = Ui.num(this, m.repeat, 0, 1000000, 1, 170);
+        rep.onChange = () -> { m.repeat = rep.value; Store.save(); };
+        c.addView(Ui.row(this, "반복 횟수 (0 = 멈출 때까지)", rep));
+        Ui.NumBox rd = Ui.num(this, m.repeatDelay, 0, 3600000, 100, 170);
+        rd.onChange = () -> { m.repeatDelay = rd.value; Store.save(); };
+        c.addView(Ui.row(this, "반복 사이 쉬기 (ms)", rd));
+        Ui.NumBox sp = Ui.num(this, m.speed, 10, 1000, 10, 170);
+        sp.onChange = () -> { m.speed = sp.value; Store.save(); };
+        c.addView(Ui.row(this, "속도 % (200 = 2배 빠르게)", sp));
+        Ui.NumBox jt = Ui.num(this, m.jitter, 0, 300, 1, 170);
+        jt.onChange = () -> { m.jitter = jt.value; Store.save(); };
+        c.addView(Ui.row(this, "모든 터치 위치 흔들림 ±px", jt));
+        TextView only = Ui.btn(this, m.onlyPkg.isEmpty() ? "어디서나 실행" : m.onlyName + "에서만", Ui.LINE);
+        only.setOnClickListener(v -> new AlertDialog.Builder(this, Ui.dlgAlert())
+                .setItems(new String[]{"어디서나 실행", "특정 앱에서만 실행…"}, (d, w) -> {
+                    if (w == 0) { m.onlyPkg = ""; m.onlyName = ""; Store.save(); render(); }
+                    else new ActEditor(this, m, new Act(), x -> { }).chooseApp((pkg, label) -> { m.onlyPkg = pkg; m.onlyName = label; Store.save(); render(); });
+                }).show());
+        c.addView(Ui.row(this, "실행할 곳 (다른 앱이면 그 앱으로 돌아올 때까지 멈춤)", only));
+        Spinner trig = Ui.spinner(this, new String[]{"없음 (버튼으로만 시작)", "정해진 시각에", "특정 위치에 색이 보이면", "화면에 그림이 보이면"}, m.trig);
+        c.addView(Ui.row(this, "자동 시작", trig));
+        LinearLayout trigBox = Ui.vbox(this);
+        c.addView(trigBox);
+        buildTrig(m, trigBox);
+        trig.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { if (pos != m.trig) { m.trig = pos; Store.save(); buildTrig(m, trigBox); } }
+            public void onNothingSelected(AdapterView<?> p) { }
+        });
+        box.addView(c, Ui.cardLp());
+
+        // --- 동작 목록 ---
+        LinearLayout ac = Ui.card(this, "동작 목록 (" + m.acts.size() + "줄)");
+        ac.addView(tip("누르면 수정 · 길게 누르면 복제·삭제·순서"), Ui.lpm(-1, -2, 0, 0, 0, 6));
+        int depth = 0;
+        long total = 0;
+        for (int i = 0; i < m.acts.size(); i++) {
+            final int idx = i;
+            Act a = m.acts.get(i);
+            if (T.LOOPEND.equals(a.type) && depth > 0) depth--;
+            if (!a.off && T.DELAY.equals(a.type)) total += a.ms;
+            LinearLayout row = Ui.hbox(this);
+            row.setBackground(Ui.round(i % 2 == 0 ? Ui.PANEL2 : 0xFF1F2333, 10));
+            row.setPadding(Ui.dp(8 + depth * 14), Ui.dp(8), Ui.dp(4), Ui.dp(8));
+            TextView n = Ui.text(this, String.valueOf(i + 1), 12, Ui.SUB, false);
+            n.setGravity(Gravity.CENTER);
+            row.addView(n, Ui.lp(Ui.dp(26), -2));
+            LinearLayout t = Ui.vbox(this);
+            TextView tn = Ui.text(this, T.name(a.type), 14, a.off ? Ui.LINE : Desc.color(a.type), true);
+            TextView td = Ui.text(this, Desc.of(a), 13, a.off ? Ui.LINE : Ui.TEXT, false);
+            if (a.off) { tn.setPaintFlags(tn.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG); td.setPaintFlags(td.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG); }
+            t.addView(tn); t.addView(td);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView up = smallBtn("▲"), dn = smallBtn("▼");
+            up.setOnClickListener(v -> moveAct(m, idx, -1));
+            dn.setOnClickListener(v -> moveAct(m, idx, 1));
+            row.addView(up, Ui.lpm(Ui.dp(36), Ui.dp(36), 2, 0, 2, 0));
+            row.addView(dn, Ui.lpm(Ui.dp(36), Ui.dp(36), 2, 0, 0, 0));
+            row.setOnClickListener(v -> new ActEditor(this, m, a, na -> { m.acts.set(idx, na); Store.save(); render(); }).show());
+            row.setOnLongClickListener(v -> { actMenu(m, idx); return true; });
+            ac.addView(row, Ui.lpm(-1, -2, 0, 2, 0, 2));
+            if (T.LOOP.equals(a.type)) depth++;
+        }
+        if (m.acts.isEmpty()) ac.addView(tip("아직 동작이 없어요. 아래 「+ 동작 추가」나 「● 녹화」를 누르세요."));
+        else ac.addView(tip("대기 합계 약 " + Math.round(total / 100.0) / 10.0 + "초 (반복 1번 기준)"), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        LinearLayout btns = Ui.hbox(this);
+        TextView add = Ui.btn(this, "+ 동작 추가", Ui.ACC);
+        add.setOnClickListener(v -> addActMenu(m, m.acts.size()));
+        TextView rec = Ui.btn(this, "● 녹화", Ui.BAD);
+        rec.setOnClickListener(v -> {
+            if (!need()) return;
+            Store.s.selected = Store.macros.indexOf(m); Store.save();
+            startOutside(() -> Svc.I.startRecord(m), "녹화할 앱으로 가서 터치하세요. 끝은 플로팅 ■");
+        });
+        TextView test = Ui.btn(this, "▶ 실행", Ui.GOOD);
+        test.setOnClickListener(v -> { if (!need()) return; startOutside(() -> Svc.I.startMacro(m), "1초 뒤 실행해요"); });
+        btns.addView(add, Ui.weight(1.3f)); btns.addView(rec, Ui.weight(1)); btns.addView(test, Ui.weight(1));
+        ac.addView(btns, Ui.lpm(-1, -2, 0, 10, 0, 0));
+        box.addView(ac, Ui.cardLp());
+    }
+
+    TextView smallBtn(String s) {
+        TextView b = Ui.btn(this, s, Ui.LINE);
+        b.setPadding(0, 0, 0, 0); b.setTextSize(12);
+        return b;
+    }
+
+    void moveAct(Macro m, int i, int d) {
+        int j = i + d;
+        if (j < 0 || j >= m.acts.size()) return;
+        Act a = m.acts.remove(i); m.acts.add(j, a); Store.save(); render();
+    }
+
+    void actMenu(Macro m, int i) {
+        Act a = m.acts.get(i);
+        new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle((i + 1) + ". " + T.name(a.type))
+                .setItems(new String[]{"수정", "복제 (바로 아래에)", "이 위에 동작 추가", "이 아래에 동작 추가", a.off ? "건너뛰기 끄기" : "건너뛰기 켜기", "맨 위로", "맨 아래로", "삭제"}, (d, w) -> {
+                    switch (w) {
+                        case 0: new ActEditor(this, m, a, na -> { m.acts.set(i, na); Store.save(); render(); }).show(); return;
+                        case 1: m.acts.add(i + 1, a.copy()); break;
+                        case 2: addActMenu(m, i); return;
+                        case 3: addActMenu(m, i + 1); return;
+                        case 4: a.off = !a.off; break;
+                        case 5: m.acts.remove(i); m.acts.add(0, a); break;
+                        case 6: m.acts.remove(i); m.acts.add(a); break;
+                        case 7: m.acts.remove(i); break;
+                    }
+                    Store.save(); render();
+                }).show();
+    }
+
+    void addActMenu(Macro m, int at) {
+        LinearLayout box = Ui.vbox(this);
+        box.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(8));
+        final AlertDialog[] dlg = new AlertDialog[1];
+        for (String[] g : T.GROUPS) {
+            box.addView(Ui.text(this, g[0], 13, Ui.ACC, true), Ui.lpm(-1, -2, 2, 10, 0, 4));
+            LinearLayout row = null;
+            for (int k = 1; k < g.length; k++) {
+                if ((k - 1) % 2 == 0) { row = Ui.hbox(this); box.addView(row); }
+                String type = g[k];
+                TextView b = Ui.btn(this, T.name(type), Ui.PANEL2);
+                b.setTextSize(13);
+                b.setTextColor(Desc.color(type));
+                b.setOnClickListener(v -> {
+                    dlg[0].dismiss();
+                    Act a = defaults(type);
+                    new ActEditor(this, m, a, na -> { m.acts.add(Math.min(at, m.acts.size()), na); Store.save(); render(); }).show();
+                });
+                row.addView(b, Ui.weight(1));
+            }
+            if ((g.length - 1) % 2 == 1) row.addView(new View(this), Ui.weight(1));
+        }
+        ScrollView sv = new ScrollView(this); sv.addView(box);
+        dlg[0] = new AlertDialog.Builder(this, Ui.dlg()).setView(sv).setNegativeButton("닫기", null).create();
+        dlg[0].show();
+        dlg[0].getWindow().setBackgroundDrawable(Ui.round(Ui.BG, 18));
+    }
+
+    Act defaults(String type) {
+        Act a = new Act(); a.type = type;
+        int w = getResources().getDisplayMetrics().widthPixels, hh = getResources().getDisplayMetrics().heightPixels;
+        a.x = w / 2; a.y = hh / 2; a.x2 = w / 2; a.y2 = hh / 4;
+        switch (type) {
+            case T.TAP: a.ms = 200; break;
+            case T.LONG: a.ms = 1000; break;
+            case T.SWIPE: a.ms = 300; a.y = hh * 3 / 4; break;
+            case T.DELAY: a.ms = 1000; break;
+            case T.IMAGE: a.tol = 25; a.timeout = 3000; a.clickFound = true; break;
+            case T.COLOR: a.timeout = 0; break;
+            case T.LOOP: a.count = 3; break;
+            case T.LABEL: a.label = "처음"; break;
+            case T.APP: a.ms = 2000; break;
+            case T.NOTIFY: a.text = "매크로 알림"; break;
+        }
+        return a;
+    }
+
+    void buildTrig(Macro m, LinearLayout b) {
+        b.removeAllViews();
+        if (m.trig == 1) {
+            EditText t = Ui.edit(this, m.trigTime, "07:30");
+            t.addTextChangedListener(watcher(s -> { m.trigTime = s.trim(); Store.save(); }));
+            b.addView(Ui.row(this, "매일 이 시각에 (24시간, 예: 07:30)", t));
+        } else if (m.trig == 2) {
+            TextView info = Ui.text(this, "위치 (" + m.tx + ", " + m.ty + ")  색 " + Desc.hex(m.trgb), 14, Ui.TEXT, true);
+            View sw = new View(this); sw.setBackground(Ui.roundStroke(0xFF000000 | m.trgb, 8, Ui.LINE));
+            sw.setLayoutParams(Ui.lpm(Ui.dp(36), Ui.dp(30), 0, 2, 8, 2));
+            TextView pk = Ui.btn(this, "🎯 화면에서 따기", Ui.ACC);
+            pk.setOnClickListener(v -> pickPoint((x, y, c) -> { m.tx = x; m.ty = y; m.trgb = c; Store.save(); render(); }));
+            b.addView(Ui.row(this, "이 위치가 이 색이 되면 시작", sw, info));
+            b.addView(Ui.row(this, null, pk));
+            Ui.NumBox tol = Ui.num(this, m.ttol, 0, 255, 1, 150);
+            tol.onChange = () -> { m.ttol = tol.value; Store.save(); };
+            b.addView(Ui.row(this, "색 오차", tol));
+        } else if (m.trig == 3) {
+            TextView info = Ui.text(this, ActEditor.fileName(m.tpath), 14, Ui.TEXT, true);
+            TextView cut = Ui.btn(this, "✂ 화면에서 자르기", Ui.ACC);
+            cut.setOnClickListener(v -> cropImage(p -> { if (p != null) { m.tpath = p; Store.save(); render(); } }));
+            b.addView(Ui.row(this, "이 그림이 화면에 보이면 시작", info));
+            b.addView(Ui.row(this, null, cut));
+            Ui.NumBox thr = Ui.num(this, m.tthr, 50, 100, 1, 150);
+            thr.onChange = () -> { m.tthr = thr.value; Store.save(); };
+            b.addView(Ui.row(this, "일치율 %", thr));
+        }
+        if (m.trig != 0) {
+            TextView w = Ui.text(this, Store.s.watch ? "✔ 자동 시작 감시가 켜져 있어요" : "⚠ [설정]에서 「자동 시작 감시」를 켜야 동작해요", 12, Store.s.watch ? Ui.GOOD : Ui.WARN, false);
+            b.addView(w, Ui.lpm(-1, -2, 0, 6, 0, 0));
+        }
+    }
+
+    android.text.TextWatcher watcher(Consumer<String> f) {
+        return new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable s) { f.accept(s.toString()); }
+        };
+    }
+
+    void confirm(String msg, Runnable yes) {
+        new AlertDialog.Builder(this, Ui.dlgAlert()).setMessage(msg)
+                .setPositiveButton("네", (d, w) -> yes.run()).setNegativeButton("아니요", null).show();
+    }
+
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    // ===================== 화면에서 고르기 =====================
+    void pickPoint(Svc.PickCb cb) {
+        if (!need()) return;
+        toast("매크로를 쓸 앱 화면에서 원하는 곳을 누르세요");
+        moveTaskToBack(true);
+        h.postDelayed(() -> { Svc s = Svc.I; if (s != null) s.pick((x, y, c) -> { cb.done(x, y, c); s.openApp(); }); }, 600);
+    }
+
+    void pickRegion(Consumer<Rect> cb) {
+        if (!need()) return;
+        moveTaskToBack(true);
+        h.postDelayed(() -> { Svc s = Svc.I; if (s != null) s.crop(false, (p, r) -> { cb.accept(r); s.openApp(); }); }, 300);
+    }
+
+    void cropImage(Consumer<String> cb) {
+        if (!need()) return;
+        moveTaskToBack(true);
+        h.postDelayed(() -> { Svc s = Svc.I; if (s != null) s.crop(true, (p, r) -> { cb.accept(p); s.openApp(); }); }, 300);
+    }
+
+    // ===================== 메인 =====================
+    void pageHome(LinearLayout box) {
+        if (Svc.I == null) box.addView(permCard(), Ui.cardLp());
+        Svc s = Svc.I;
+        boolean shown = s != null && s.barShown();
+        TextView start = Ui.big(this, shown ? "종료" : "시작", true);
+        start.setOnClickListener(v -> {
+            if (!need()) return;
+            if (Svc.I.barShown()) { Svc.I.closeBar(); }
+            else {
+                Svc.I.showPanel();
+                toast(Store.cur.acts.isEmpty() ? "쓰려는 앱으로 가서 ＋로 누를 곳을 추가하고 ▶를 누르세요" : "쓰려는 앱으로 가서 ▶를 누르세요");
+            }
+            render();
+        });
+        box.addView(start, Ui.lpm(-1, -2, 16, 10, 16, 6));
+        int taps = 0, swipes = 0;
+        for (Act a : Store.cur.acts) if (T.SWIPE.equals(a.type)) swipes++; else taps++;
+        String cur = "지금 과녁: 터치 " + taps + " · 스와이프 " + swipes + (Store.cur.name == null || Store.cur.name.isEmpty() ? "" : "  (「" + Store.cur.name + "」)");
+        TextView info = Ui.sub(this, cur); info.setGravity(Gravity.CENTER);
+        box.addView(info, Ui.lpm(-1, -2, 16, 0, 16, 8));
+        String[][] items = {
+                {"points", "설정", "터치 빈도 · 시간 · 반복 · 랜덤"},
+                {"saved", "설정값 저장", "과녁 저장 · 불러오기 · 내보내기"},
+                {"custom", "사용자 정의", "테마 · 막대 모양 · 과녁 크기"},
+                {"list", "고급 매크로", "조건 · 이미지 찾기 · 녹화 · 예약"},
+                {"set", "권한 · 앱 정보", "접근성 · 업데이트 · 백업"},
+                {"help", "사용법", null},
+        };
+        for (String[] it : items) {
+            LinearLayout b = Ui.vbox(this);
+            b.setGravity(Gravity.CENTER);
+            android.graphics.drawable.GradientDrawable g = Ui.round(Ui.BG, 40); g.setStroke(Ui.dp(1.2f), Ui.LINE);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.dark ? 0x40FFFFFF : 0x30000000), g, null));
+            b.setPadding(Ui.dp(16), Ui.dp(it[2] == null ? 18 : 12), Ui.dp(16), Ui.dp(it[2] == null ? 18 : 12));
+            TextView t = Ui.text(this, it[1], 17, Ui.TEXT, true); t.setGravity(Gravity.CENTER);
+            b.addView(t);
+            if (it[2] != null) { TextView st = Ui.sub(this, it[2]); st.setGravity(Gravity.CENTER); b.addView(st); }
+            b.setClickable(true);
+            b.setOnClickListener(v -> go(it[0]));
+            box.addView(b, Ui.lpm(-1, -2, 16, 6, 16, 6));
+        }
+    }
+
+    // ===================== 과녁 설정 =====================
+    void pagePoints(LinearLayout box) {
+        com.chiro.macropro.Settings st = Store.s;
+        LinearLayout c = Ui.card(this, null);
+        TextView cps = Ui.sub(this, cps(st));
+        c.addView(numRow("터치 빈도", "터치와 터치 사이 간격", st.clickInterval, 1, 600000, 10, "ms", v -> { st.clickInterval = v; cps.setText(cps(st)); }));
+        c.addView(cps);
+        c.addView(numRow("터치 시간", "한 번 누르고 있는 시간. 너무 짧으면 안 먹는 앱도 있어요", st.clickHold, 1, 10000, 10, "ms", v -> { st.clickHold = v; cps.setText(cps(st)); }));
+        c.addView(numRow("반복 횟수", "모든 과녁을 한 바퀴 = 1회 (0 = 멈출 때까지)", st.pRepeat, 0, 10000000, 1, "회", v -> st.pRepeat = v));
+        c.addView(numRow("좌표 랜덤 거리", "누를 때마다 위치를 조금씩 흔들어요 (감지 방지)", st.clickJitter, 0, 300, 1, "px", v -> st.clickJitter = v));
+        c.addView(numRow("대기 랜덤 추가", "간격에 0 ~ 이 값을 매번 더해요", st.clickRand, 0, 600000, 10, "ms", v -> st.clickRand = v));
+        c.addView(numRow("스와이프 시간", "300~500ms가 잘 먹어요. 너무 빠르면 짧게 끊길 수 있어요", st.swipeMs, 30, 59000, 50, "ms", v -> st.swipeMs = v));
+        Switch keep = Ui.sw(this, st.keepOn);
+        keep.setOnCheckedChangeListener((v, b) -> { st.keepOn = b; Store.save(); });
+        c.addView(switchRow("실행 중 화면 켜 두기", "매크로가 도는 동안 화면이 안 꺼져요", keep));
+        c.addView(tip("과녁마다 다른 값을 쓰려면 화면의 과녁을 길게 누르세요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        box.addView(c, Ui.cardLp());
+
+        LinearLayout q = Ui.card(this, "빠른 설정");
+        String[] names = {"초당 1회", "초당 10회", "초당 20회", "초당 30회", "초당 50회", "2초마다 1회", "5초마다 1회"};
+        int[] per = {1000, 100, 50, 33, 20, 2000, 5000};
+        LinearLayout row = null;
+        for (int i = 0; i < names.length; i++) {
+            if (i % 2 == 0) { row = Ui.hbox(this); q.addView(row); }
+            final int ms = per[i];
+            TextView b = Ui.btn(this, names[i], Ui.PANEL);
+            b.setOnClickListener(v -> {
+                st.clickHold = ms <= 50 ? 10 : 30;
+                st.clickInterval = Math.max(1, ms - st.clickHold - 10);
+                Store.save(); render(); toast("적용했어요");
+            });
+            row.addView(b, Ui.weight(1));
+        }
+        if (names.length % 2 == 1) row.addView(new View(this), Ui.weight(1));
+        q.addView(tip("폰마다 실제 속도는 조금 달라요. 초당 30회 이상은 앱에 따라 안 될 수 있어요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        box.addView(q, Ui.cardLp());
+    }
+
+    View numRow(String title, String sub, int v, int min, int max, int step, String unit, Consumer<Integer> set) {
+        LinearLayout r = Ui.vbox(this);
+        r.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+        r.addView(Ui.text(this, title, 15, Ui.TEXT, true));
+        if (sub != null) r.addView(Ui.sub(this, sub));
+        LinearLayout h2 = Ui.hbox(this);
+        Ui.NumBox n = new Ui.NumBox(this, v, min, max, step);
+        n.onChange = () -> { set.accept(n.value); Store.save(); };
+        h2.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView u = Ui.text(this, unit, 13, Ui.SUB, true);
+        u.setPadding(Ui.dp(10), 0, Ui.dp(4), 0);
+        h2.addView(u);
+        r.addView(h2, Ui.lpm(-1, -2, 0, 6, 0, 0));
+        return r;
+    }
+
+    String cps(com.chiro.macropro.Settings st) {
+        double per = 1000.0 / Math.max(1, st.clickInterval + st.clickHold + 10);
+        return per >= 1 ? "≈ 1초에 " + Math.round(per * 10) / 10.0 + "번" : "≈ " + Math.round(10 / per) / 10.0 + "초마다 1번";
+    }
+
+    // ===================== 설정값 저장 =====================
+    void pageSaved(LinearLayout box) {
+        LinearLayout top = Ui.hbox(this);
+        TextView imp = Ui.btn(this, "📂 가져오기", Ui.PANEL), exp = Ui.btn(this, "💾 전체 내보내기", Ui.PANEL);
+        imp.setOnClickListener(v -> importFile());
+        exp.setOnClickListener(v -> exportFile(Store.sets, "과녁설정_" + stamp() + ".json", "sets"));
+        top.addView(imp, Ui.weight(1)); top.addView(exp, Ui.weight(1));
+        box.addView(top, Ui.lpm(-1, -2, 13, 4, 13, 4));
+        boolean loaded = Store.cur.name != null && !Store.cur.name.isEmpty() && Store.findSet(Store.cur.name) != null;
+        TextView saveCur = Ui.big(this, loaded ? "현재 좌표 「" + Store.cur.name + "」에 저장" : "현재 좌표 저장하기", true);
+        saveCur.setTextSize(16);
+        saveCur.setOnClickListener(v -> {
+            if (Store.cur.acts.isEmpty()) { toast("저장할 과녁이 없어요. 도구 막대 ＋로 먼저 추가하세요"); return; }
+            if (Store.cur.name != null && Store.findSet(Store.cur.name) != null) { saveInto(Store.findSet(Store.cur.name)); }
+            else askName("설정 " + (Store.sets.size() + 1), n -> { Macro m = new Macro(); m.name = n; Store.sets.add(m); saveInto(m); });
+        });
+        box.addView(saveCur, Ui.lpm(-1, -2, 16, 6, 16, 4));
+        TextView saveNew = Ui.big(this, "새 설정값으로 저장", false);
+        saveNew.setTextSize(16);
+        saveNew.setOnClickListener(v -> {
+            if (Store.cur.acts.isEmpty()) { toast("저장할 과녁이 없어요"); return; }
+            askName("설정 " + (Store.sets.size() + 1), n -> { Macro m = new Macro(); m.name = n; Store.sets.add(m); saveInto(m); });
+        });
+        box.addView(saveNew, Ui.lpm(-1, -2, 16, 4, 16, 8));
+        LinearLayout hd = Ui.hbox(this);
+        hd.addView(Ui.text(this, "저장된 설정", 15, Ui.SUB, true), new LinearLayout.LayoutParams(0, -2, 1));
+        hd.addView(Ui.text(this, Store.sets.size() + "개", 14, Ui.SUB, false));
+        box.addView(hd, Ui.lpm(-1, -2, 18, 6, 18, 2));
+        for (Macro m : new java.util.ArrayList<>(Store.sets)) {
+            LinearLayout c = Ui.card(this, null);
+            boolean isCur = m.name.equals(Store.cur.name);
+            c.setBackground(Ui.roundStroke(Ui.BG, 14, isCur ? Ui.TEXT : Ui.LINE));
+            LinearLayout r = Ui.hbox(this);
+            LinearLayout tx = Ui.vbox(this);
+            tx.addView(Ui.text(this, m.name, 17, Ui.TEXT, true));
+            int t = 0, sw = 0; for (Act a : m.acts) if (T.SWIPE.equals(a.type)) sw++; else t++;
+            tx.addView(Ui.sub(this, "터치 " + t + " · 스와이프 " + sw + (isCur ? " · 지금 사용 중" : "")));
+            r.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView load = Ui.btn(this, "불러오기", isCur ? Ui.PANEL : Ui.ACC);
+            TextView del = Ui.btn(this, "🗑", Ui.PANEL), ex = Ui.btn(this, "⬇", Ui.PANEL);
+            load.setOnClickListener(v -> {
+                Macro c2 = m.copy(); Store.cur = c2; Store.save();
+                if (Svc.I != null) { if (!Svc.I.barShown()) Svc.I.showPanel(); else Svc.I.reloadTargets(); }
+                toast("「" + m.name + "」을 불러왔어요"); render();
+            });
+            del.setOnClickListener(v -> confirm("「" + m.name + "」을 지울까요?", () -> { Store.sets.remove(m); Store.save(); render(); }));
+            ex.setOnClickListener(v -> exportFile(java.util.Collections.singletonList(m), safeName(m.name) + ".json", "sets"));
+            r.addView(load, Ui.lpm(-2, -2, 4, 0, 4, 0));
+            r.addView(del, Ui.lpm(Ui.dp(44), -2, 0, 0, 4, 0));
+            r.addView(ex, Ui.lpm(Ui.dp(44), -2, 0, 0, 0, 0));
+            c.addView(r);
+            c.setOnLongClickListener(v -> { askName(m.name, n -> { if (m.name.equals(Store.cur.name)) Store.cur.name = n; m.name = n; Store.save(); render(); }); return true; });
+            box.addView(c, Ui.cardLp());
+        }
+        if (Store.sets.isEmpty()) { TextView e = tip("아직 저장된 설정이 없어요. 과녁을 놓은 뒤 「현재 좌표 저장하기」를 누르세요."); e.setGravity(Gravity.CENTER); box.addView(e, Ui.lpm(-1, -2, 20, 16, 20, 4)); }
+        else box.addView(tip("이름을 바꾸려면 카드를 길게 누르세요."), Ui.lpm(-1, -2, 18, 4, 18, 4));
+    }
+
+    void saveInto(Macro m) {
+        m.acts = new java.util.ArrayList<>();
+        for (Act a : Store.cur.acts) m.acts.add(a.copy());
+        Store.cur.name = m.name;
+        Store.save(); render();
+        toast("「" + m.name + "」에 저장했어요");
+    }
+
+    void askName(String def, Consumer<String> ok) {
+        EditText e = Ui.edit(this, def, "이름");
+        e.selectAll();
+        LinearLayout b = Ui.vbox(this); b.setPadding(Ui.dp(20), Ui.dp(10), Ui.dp(20), 0); b.addView(e);
+        AlertDialog d = new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle("이름").setView(b)
+                .setPositiveButton("확인", (x, w) -> {
+                    String n = e.getText().toString().trim();
+                    if (n.isEmpty()) return;
+                    if (Store.findSet(n) != null && !n.equals(def)) { toast("같은 이름이 있어요"); return; }
+                    ok.accept(n);
+                }).setNegativeButton("취소", null).create();
+        d.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        d.show();
+    }
+
+    // ===================== 사용자 정의 =====================
+    void pageCustom(LinearLayout box) {
+        com.chiro.macropro.Settings st = Store.s;
+        LinearLayout th = Ui.card(this, "화면 테마");
+        th.addView(seg(new String[]{"시스템 따라가기", "밝게", "어둡게"}, st.theme, v -> { st.theme = v; Store.save(); retheme(); }));
+        th.addView(tip("검정·흰색 두 가지로만 표시돼요. 시스템 따라가기는 폰의 다크 모드를 따라가요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        box.addView(th, Ui.cardLp());
+
+        LinearLayout lay = Ui.card(this, "도구 막대 모양");
+        String[] ln = {"세로", "가로", "간단 세로", "간단 가로"};
+        LinearLayout r1 = Ui.hbox(this), r2 = Ui.hbox(this);
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            View pv = barPreview(i, st.barLook, ln[i], st.barLayout == i);
+            pv.setOnClickListener(v -> { st.barLayout = k; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); });
+            (i < 2 ? r1 : r2).addView(pv, Ui.weight(1));
+        }
+        lay.addView(r1); lay.addView(r2);
+        lay.addView(tip("간단 모양은 ▶ ✕ 만 보여요. ▶를 길게 누르면 전체 버튼이 펼쳐지고, ≡를 누르면 다시 접혀요. 어느 버튼이든 끌면 막대가 움직여요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        box.addView(lay, Ui.cardLp());
+
+        LinearLayout look = Ui.card(this, "도구 막대 스타일");
+        LinearLayout r3 = Ui.hbox(this);
+        String[] lk = {"테두리", "반투명"};
+        for (int i = 0; i < 2; i++) {
+            final int k = i;
+            View pv = barPreview(st.barLayout == 0 || st.barLayout == 2 ? 1 : 1, i, lk[i], st.barLook == i);
+            pv.setOnClickListener(v -> { st.barLook = k; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); });
+            r3.addView(pv, Ui.weight(1));
+        }
+        look.addView(r3);
+        box.addView(look, Ui.cardLp());
+
+        LinearLayout sz = Ui.card(this, "크기");
+        sz.addView(Ui.text(this, "막대 버튼 크기", 14, Ui.TEXT, true));
+        sz.addView(seg(new String[]{"작게", "보통", "크게"}, st.barSize, v -> { st.barSize = v; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); }));
+        sz.addView(Ui.text(this, "과녁 크기", 14, Ui.TEXT, true), Ui.lpm(-1, -2, 0, 12, 0, 0));
+        LinearLayout tr = Ui.hbox(this);
+        for (int i = 0; i < 3; i++) tr.addView(new TargetPreview(this, i, i + 1), Ui.lpm(0, Ui.dp(64), 1, 2, 2, 2));
+        sz.addView(tr);
+        sz.addView(seg(new String[]{"작게", "보통", "크게"}, st.targetSize, v -> { st.targetSize = v; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); }));
+        box.addView(sz, Ui.cardLp());
+    }
+
+    View seg(String[] items, int sel, Consumer<Integer> on) {
+        LinearLayout r = Ui.hbox(this);
+        r.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+        for (int i = 0; i < items.length; i++) {
+            final int k = i;
+            TextView b = Ui.btn(this, items[i], i == sel ? Ui.ACC : Ui.BG);
+            b.setTextSize(13);
+            b.setOnClickListener(v -> { if (k != sel) on.accept(k); });
+            r.addView(b, Ui.weight(1));
+        }
+        return r;
+    }
+
+    // 막대 미리보기
+    View barPreview(int layout, int lookStyle, String label, boolean selected) {
+        LinearLayout outer = Ui.vbox(this);
+        outer.setGravity(Gravity.CENTER);
+        outer.setPadding(Ui.dp(6), Ui.dp(10), Ui.dp(6), Ui.dp(8));
+        outer.setBackground(Ui.roundStroke(selected ? Ui.PANEL2 : Ui.BG, 12, selected ? Ui.TEXT : Ui.LINE));
+        boolean vertical = layout == 0 || layout == 2, simple = layout >= 2;
+        String[] ks = simple ? new String[]{"play", "close"} : vertical ? new String[]{"play", "plus", "swipe", "minus", "gear", "eye", "menu", "close"} : new String[]{"play", "plus", "swipe", "minus", "gear", "eye", "close"};
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setCornerRadius(Ui.dp(5));
+        if (lookStyle == 0) { g.setColor(Ui.BG); g.setStroke(Ui.dp(1.2f), Ui.TEXT); } else g.setColor(Ui.dark ? 0x55FFFFFF : 0x22000000);
+        bar.setBackground(g);
+        bar.setPadding(Ui.dp(2), Ui.dp(2), Ui.dp(2), Ui.dp(2));
+        int sz = Ui.dp(vertical && !simple ? 15 : 19);
+        for (String k : ks) {
+            Svc.Ico ic = new Svc.Ico(this, k, lookStyle == 0);
+            ic.setClickable(false);
+            bar.addView(ic, Ui.lp(sz, sz));
+        }
+        FrameLayout holder = new FrameLayout(this);
+        holder.addView(bar, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        outer.addView(holder, Ui.lp(-1, Ui.dp(vertical && !simple ? 130 : 60)));
+        TextView t = Ui.text(this, (selected ? "✔ " : "") + label, 13, Ui.TEXT, true);
+        t.setGravity(Gravity.CENTER);
+        outer.addView(t, Ui.lpm(-1, -2, 0, 6, 0, 0));
+        outer.setClickable(true);
+        LinearLayout.LayoutParams lp = Ui.weight(1);
+        outer.setLayoutParams(lp);
+        return outer;
+    }
+
+    // 과녁 크기 미리보기
+    static class TargetPreview extends View {
+        final int size, idx;
+        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        TargetPreview(android.content.Context c, int size, int idx) { super(c); this.size = size; this.idx = idx; }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Ui.dp(size == 0 ? 22 : size == 2 ? 40 : 30) / 2f, t = Ui.dp(7);
+            p.setStyle(android.graphics.Paint.Style.STROKE); p.setColor(Ui.TEXT); p.setStrokeWidth(Ui.dp(1.5f));
+            c.drawCircle(cx, cy, r, p);
+            c.drawLine(cx, cy - r - t, cx, cy - r + Ui.dp(3), p); c.drawLine(cx, cy + r - Ui.dp(3), cx, cy + r + t, p);
+            c.drawLine(cx - r - t, cy, cx - r + Ui.dp(3), cy, p); c.drawLine(cx + r - Ui.dp(3), cy, cx + r + t, cy, p);
+            p.setStyle(android.graphics.Paint.Style.FILL); p.setTextSize(r * 1.2f); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            String s = String.valueOf(idx); float tw = p.measureText(s);
+            c.drawText(s, cx - tw / 2, cy + p.getTextSize() * 0.36f, p);
+        }
+    }
+
+    // ===================== 설정 =====================
+    void pageSet(LinearLayout box) {
+        if (Svc.I == null) box.addView(permCard(), Ui.cardLp());
+        else {
+            LinearLayout ok = Ui.card(this, "권한");
+            ok.addView(Ui.text(this, "✔ 접근성 권한이 켜져 있어요", 15, Ui.GOOD, true));
+            TextView a = Ui.btn(this, "접근성 설정 열기", Ui.LINE);
+            a.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            ok.addView(a, Ui.lpm(-1, -2, 0, 8, 0, 0));
+            box.addView(ok, Ui.cardLp());
+        }
+        com.chiro.macropro.Settings st = Store.s;
+        LinearLayout c = Ui.card(this, "기본 설정");
+        Switch panel = Ui.sw(this, st.panel);
+        panel.setOnCheckedChangeListener((v, b) -> { st.panel = b; Store.save(); if (Svc.I != null) { if (b) Svc.I.showPanel(); else Svc.I.hidePanel(); } });
+        c.addView(switchRow("도구 막대 보이기", "메인 화면의 「시작」과 같아요", panel));
+        Switch keep = Ui.sw(this, st.keepOn);
+        keep.setOnCheckedChangeListener((v, b) -> { st.keepOn = b; Store.save(); });
+        c.addView(switchRow("실행 중 화면 켜 두기", "매크로·연타 중에는 화면이 안 꺼져요", keep));
+        Switch watch = Ui.sw(this, st.watch);
+        watch.setOnCheckedChangeListener((v, b) -> { st.watch = b; Store.save(); });
+        c.addView(switchRow("자동 시작 감시", "예약 시각·색·그림 조건으로 매크로를 저절로 시작", watch));
+        Ui.NumBox rm = Ui.num(this, st.recMin, 0, 2000, 5, 160);
+        rm.onChange = () -> { st.recMin = rm.value; Store.save(); };
+        c.addView(Ui.row(this, "녹화: 이보다 짧은 대기는 생략 (ms)", rm));
+        box.addView(c, Ui.cardLp());
+
+        LinearLayout f = Ui.card(this, "내보내기 · 불러오기");
+        f.addView(tip("파일에는 이미지 찾기용 그림까지 같이 들어가요. 카톡으로 보낸 파일을 누르면 이 앱으로 바로 불러올 수 있어요."));
+        LinearLayout r = Ui.hbox(this);
+        TextView ex = Ui.btn(this, "💾 전체 파일로 내보내기", Ui.ACC);
+        ex.setOnClickListener(v -> exportFile(Store.macros, "매크로백업_" + stamp() + ".json"));
+        TextView im = Ui.btn(this, "📂 파일에서 불러오기", Ui.LINE);
+        im.setOnClickListener(v -> importFile());
+        r.addView(ex, Ui.weight(1)); r.addView(im, Ui.weight(1));
+        f.addView(r, Ui.lpm(-1, -2, 0, 8, 0, 0));
+        LinearLayout r2 = Ui.hbox(this);
+        TextView cx = Ui.btn(this, "📋 글로 복사", Ui.LINE);
+        cx.setOnClickListener(v -> { copyText("매크로 백업", Backup.build(Store.macros, false, "macros")); toast(Store.macros.size() + "개 매크로를 글로 복사했어요 (그림은 빠져요)"); });
+        TextView ci = Ui.btn(this, "📋 복사한 글에서 불러오기", Ui.LINE);
+        ci.setOnClickListener(v -> importClip());
+        r2.addView(cx, Ui.weight(1)); r2.addView(ci, Ui.weight(1.4f));
+        f.addView(r2, Ui.lpm(-1, -2, 0, 4, 0, 0));
+        box.addView(f, Ui.cardLp());
+
+        LinearLayout up = Ui.card(this, "앱 업데이트");
+        up.addView(Ui.text(this, "지금 버전: " + Updater.current(this), 15, Ui.TEXT, true));
+        Switch au = Ui.sw(this, st.autoUpdate);
+        au.setOnCheckedChangeListener((v, b) -> { st.autoUpdate = b; Store.save(); });
+        up.addView(switchRow("자동으로 확인", "앱을 열 때 하루 두 번까지 새 버전을 확인해요", au));
+        TextView chk = Ui.btn(this, "🔄 지금 업데이트 확인", Ui.ACC);
+        chk.setOnClickListener(v -> Updater.check(this, true));
+        up.addView(chk, Ui.lpm(-1, -2, 0, 4, 0, 0));
+        up.addView(tip("처음 업데이트할 때 한 번 「이 출처 허용」을 켜 달라고 물어봐요. 매크로와 권한 설정은 그대로 남아요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        box.addView(up, Ui.cardLp());
+    }
+
+    View switchRow(String t, String sub, Switch s) {
+        LinearLayout r = Ui.hbox(this);
+        LinearLayout tx = Ui.vbox(this);
+        tx.addView(Ui.text(this, t, 15, Ui.TEXT, true));
+        tx.addView(Ui.sub(this, sub));
+        r.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(s);
+        r.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+        return r;
+    }
+
+    // ===================== 도움말 =====================
+    void pageHelp(LinearLayout box) {
+        String[][] sec = {
+                {"빠르게 시작하기", "1. [권한 · 앱 정보]에서 접근성 권한을 켜요 (처음 한 번).\n2. 메인의 「시작」을 누르면 도구 막대가 떠요.\n3. 쓰려는 앱으로 가서 ＋로 과녁을 만들고 끌어서 누를 곳에 놓아요.\n4. ▶를 누르면 번호 순서대로 눌러요. ■로 멈춰요."},
+                {"도구 막대", "▶ 시작 / ■ 정지\n＋ 터치 과녁 추가\n↗ 스와이프 과녁 추가 (시작 → 끝 두 개)\n－ 마지막 과녁 지우기\n💾 지금 과녁 저장\n⚙ 이 앱 설정 열기\n👁 과녁 숨기기 / 보이기\n≡ 간단히 접기 (▶ 길게 누르면 다시 펼침)\n✕ 닫기\n어느 버튼이든 끌면 막대가 움직여요."},
+                {"과녁", "끌어서 위치를 옮겨요. 길게 누르면 그 과녁만 누르는 시간 · 다음까지 대기 · 반복 횟수를 따로 정하거나 지우고 순서를 바꿀 수 있어요. 점선 동그라미는 스와이프 끝 지점이에요."},
+                {"설정 · 설정값 저장", "[설정]: 터치 빈도, 터치 시간, 반복 횟수, 랜덤 거리, 스와이프 시간 + 빠른 설정\n[설정값 저장]: 과녁 배치를 이름 붙여 저장 · 불러오기 · 파일로 내보내기 · 가져오기"},
+                {"고급 매크로", "색 찾기 · 이미지 찾기 · 조건 분기 · 반복 · 녹화 · 예약 시작 · 앱 실행 · 글자 입력이 필요할 때 써요. 목록의 ▶로 실행하고, 도구 막대의 ■로 멈춰요."},
+                {"알아 두기", "· 온라인 게임은 자동 터치를 감지해서 계정을 정지할 수 있어요. 혼자 하는 게임이나 반복 작업에 쓰세요.\n· 화면을 돌리면 좌표가 달라져요.\n· 접근성 권한이 풀리면 [권한 · 앱 정보]에서 다시 켜 주세요."},
+        };
+        for (String[] s : sec) {
+            LinearLayout c = Ui.card(this, s[0]);
+            TextView t = Ui.text(this, s[1], 14, Ui.TEXT, false);
+            t.setLineSpacing(Ui.dp(3), 1f);
+            c.addView(t);
+            box.addView(c, Ui.cardLp());
+        }
+    }
+}
