@@ -105,6 +105,12 @@ public class MainActivity extends Activity {
 
     void handleIntent(Intent i) {
         if (i == null) return;
+        int pa = i.getIntExtra("pickApp", -1);
+        if (pa >= 0) {
+            i.removeExtra("pickApp");
+            if (pa < Store.cur.acts.size()) h.postDelayed(() -> chooseAppFor(Store.cur.acts.get(pa), true), 200);
+            return;
+        }
         if (Updater.ACTION_INSTALL.equals(i.getAction())) { Updater.onResult(this, i); return; }
         Uri u = null;
         if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
@@ -227,6 +233,7 @@ public class MainActivity extends Activity {
             case "points": t = "설정"; break;
             case "saved": t = "설정값 저장"; break;
             case "custom": t = "사용자 정의"; break;
+            case "targets": t = "과녁 목록"; break;
             case "list": t = "고급 매크로"; break;
             case "edit": t = "매크로 편집"; break;
             case "set": t = "권한 · 앱 정보"; break;
@@ -253,6 +260,7 @@ public class MainActivity extends Activity {
             case "points": pagePoints(box); break;
             case "saved": pageSaved(box); break;
             case "custom": pageCustom(box); break;
+            case "targets": pageTargets(box); break;
             case "list": pageList(box); break;
             case "edit": pageEdit(box); break;
             case "set": pageSet(box); break;
@@ -611,6 +619,162 @@ public class MainActivity extends Activity {
         h.postDelayed(() -> { Svc s = Svc.I; if (s != null) s.crop(true, (p, r) -> { cb.accept(p); s.openApp(); }); }, 300);
     }
 
+    // ===================== 과녁 목록 편집기 =====================
+    static String pointName(Act a) {
+        if (T.SWIPE.equals(a.type)) return a.mode == 1 ? "곡선" : "스와이프";
+        if (T.PINCH.equals(a.type)) return a.mode == 1 ? "핀치 축소" : "핀치 확대";
+        String[] n = {"터치", "두 번 터치", "길게 누르기", "뒤로 버튼", "홈 버튼", "알림창 열기", "앱 실행"};
+        return n[Math.max(0, Math.min(n.length - 1, a.mode))];
+    }
+
+    void targetsChanged() { Store.save(); if (Svc.I != null) Svc.I.reloadTargets(); render(); }
+
+    void pageTargets(LinearLayout box) {
+        java.util.List<Act> acts = Store.cur.acts;
+        LinearLayout top = Ui.hbox(this);
+        TextView add = Ui.btn(this, "+ 과녁 추가", Ui.ACC), clear = Ui.btn(this, "모두 지우기", Ui.PANEL);
+        add.setOnClickListener(v -> {
+            String[] ks = {"tap", "double", "long", "swipe", "pinchOut", "pinchIn", "back", "home", "notif", "app"};
+            String[] ns = {"터치", "두 번 터치", "길게 누르기", "스와이프", "핀치 확대", "핀치 축소", "뒤로 버튼", "홈 버튼", "알림창 열기", "앱 실행"};
+            new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle("어떤 과녁?").setItems(ns, (d, w) -> {
+                if (Svc.I != null && Svc.I.barShown()) { Svc.I.addKind(ks[w]); render(); return; }
+                Act a = new Act(); a.type = T.TAP; a.count = 1;
+                int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
+                a.x = sw / 2; a.y = sh / 2;
+                switch (ks[w]) {
+                    case "double": a.mode = 1; break; case "long": a.mode = 2; a.hold = 1000; break;
+                    case "swipe": a.type = T.SWIPE; a.y = sh * 62 / 100; a.x2 = a.x; a.y2 = sh * 40 / 100; break;
+                    case "pinchOut": case "pinchIn": a.type = T.PINCH; a.x2 = Ui.dp(130); a.mode = ks[w].equals("pinchIn") ? 1 : 0; break;
+                    case "back": a.mode = 3; break; case "home": a.mode = 4; break; case "notif": a.mode = 5; break; case "app": a.mode = 6; break;
+                }
+                acts.add(a);
+                if (a.mode == 6 && T.TAP.equals(a.type)) chooseAppFor(a, false);
+                targetsChanged();
+            }).show();
+        });
+        clear.setOnClickListener(v -> { if (!acts.isEmpty()) confirm("과녁 " + acts.size() + "개를 모두 지울까요?", () -> { acts.clear(); targetsChanged(); }); });
+        top.addView(add, Ui.weight(1)); top.addView(clear, Ui.weight(1));
+        box.addView(top, Ui.lpm(-1, -2, 13, 4, 13, 4));
+        box.addView(tip("화면의 과녁과 같은 목록이에요. 누르면 값 바꾸기, 길게 누르면 복제·삭제. 「동시」는 앞 과녁과 같은 순간에 눌러요."), Ui.lpm(-1, -2, 16, 0, 16, 6));
+        if (Store.cur.name != null && !Store.cur.name.isEmpty()) box.addView(tip("지금 불러온 설정: 「" + Store.cur.name + "」 (바꾼 뒤 [설정값 저장]이나 막대 💾로 저장하세요)"), Ui.lpm(-1, -2, 16, 0, 16, 6));
+        LinearLayout list = Ui.card(this, null);
+        for (int i = 0; i < acts.size(); i++) {
+            final int idx = i;
+            Act a = acts.get(i);
+            LinearLayout row = Ui.hbox(this);
+            row.setBackground(Ui.roundStroke(Ui.BG, 10, Ui.LINE));
+            row.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(4), Ui.dp(8));
+            TextView n = Ui.text(this, (a.multi && i > 0 ? "+" : "") + (i + 1), 15, Ui.TEXT, true);
+            n.setGravity(Gravity.CENTER);
+            row.addView(n, Ui.lp(Ui.dp(34), -2));
+            LinearLayout tx = Ui.vbox(this);
+            String pos = Points.positional(a) ? "(" + a.x + ", " + a.y + ")" + (T.SWIPE.equals(a.type) && a.mode != 1 ? " → (" + a.x2 + ", " + a.y2 + ")" : "") : (a.mode == 6 ? (a.text == null || a.text.isEmpty() ? "앱 안 고름" : a.text) : "");
+            tx.addView(Ui.text(this, pointName(a) + "  " + pos, 14, Ui.TEXT, true));
+            com.chiro.macropro.Settings st = Store.s;
+            String sub = "대기 " + (a.wait > 0 ? a.wait + "ms" : "기본") + (a.rand > 0 ? " +랜덤 " + a.rand : "") + " · 반복 " + Math.max(1, a.count) + (a.hold > 0 ? " · 시간 " + a.hold + "ms" : "") + (a.multi && i > 0 ? " · 앞과 동시" : "");
+            tx.addView(Ui.sub(this, sub));
+            row.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView up = smallBtn("▲"), dn = smallBtn("▼");
+            up.setOnClickListener(v -> { if (idx > 0) { acts.add(idx - 1, acts.remove(idx)); targetsChanged(); } });
+            dn.setOnClickListener(v -> { if (idx < acts.size() - 1) { acts.add(idx + 1, acts.remove(idx)); targetsChanged(); } });
+            row.addView(up, Ui.lpm(Ui.dp(36), Ui.dp(36), 2, 0, 2, 0));
+            row.addView(dn, Ui.lpm(Ui.dp(36), Ui.dp(36), 2, 0, 0, 0));
+            row.setOnClickListener(v -> editPoint(a, idx));
+            row.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle((idx + 1) + ". " + pointName(a))
+                        .setItems(new String[]{"복제 (바로 아래에)", "맨 위로", "맨 아래로", "삭제"}, (d, w) -> {
+                            if (w == 0) { Act c = a.copy(); c.x += Ui.dp(16); c.y += Ui.dp(16); c.x2 += T.PINCH.equals(a.type) ? 0 : Ui.dp(16); c.y2 += Ui.dp(16); if (c.text != null && c.text.contains(";")) c.text = Points.shift(c.text, Ui.dp(16), Ui.dp(16)); acts.add(idx + 1, c); }
+                            else if (w == 1) acts.add(0, acts.remove(idx));
+                            else if (w == 2) acts.add(acts.remove(idx));
+                            else acts.remove(idx);
+                            targetsChanged();
+                        }).show();
+                return true;
+            });
+            list.addView(row, Ui.lpm(-1, -2, 0, 3, 0, 3));
+        }
+        if (acts.isEmpty()) list.addView(tip("아직 과녁이 없어요. 「+ 과녁 추가」나 도구 막대 ＋로 만들어 보세요."));
+        box.addView(list, Ui.cardLp());
+    }
+
+    void editPoint(Act a, int idx) {
+        LinearLayout b = Ui.vbox(this);
+        b.setPadding(Ui.dp(18), Ui.dp(14), Ui.dp(18), Ui.dp(4));
+        b.addView(Ui.text(this, (idx + 1) + "번 " + pointName(a), 17, Ui.TEXT, true));
+        java.util.List<Runnable> commit = new java.util.ArrayList<>();
+        boolean sw = T.SWIPE.equals(a.type), pinch = T.PINCH.equals(a.type);
+        if (T.TAP.equals(a.type)) {
+            b.addView(Ui.text(this, "동작 종류", 13, Ui.SUB, false), Ui.lpm(-1, -2, 0, 8, 0, 2));
+            String[] kinds = {"터치", "두 번", "길게", "뒤로", "홈", "알림창", "앱"};
+            final int[] sel = {a.mode};
+            LinearLayout r1 = Ui.hbox(this), r2 = Ui.hbox(this);
+            TextView[] bs = new TextView[kinds.length];
+            for (int i = 0; i < kinds.length; i++) {
+                final int k = i;
+                bs[i] = Ui.btn(this, kinds[i], a.mode == i ? Ui.ACC : Ui.BG); bs[i].setTextSize(12);
+                bs[i].setOnClickListener(v -> { sel[0] = k; for (int j = 0; j < bs.length; j++) Ui.recolor(bs[j], j == k ? Ui.ACC : Ui.BG); });
+                (i < 4 ? r1 : r2).addView(bs[i], Ui.weight(1));
+            }
+            r2.addView(new View(this), Ui.weight(1));
+            b.addView(r1); b.addView(r2);
+            commit.add(() -> { a.mode = sel[0]; if (a.mode == 2 && a.hold == 0) a.hold = 1000; });
+        }
+        if (pinch) {
+            b.addView(seg(new String[]{"확대 (벌리기)", "축소 (오므리기)"}, a.mode, v -> { a.mode = v; }));
+        }
+        if (Points.positional(a) || T.TAP.equals(a.type)) {
+            Ui.NumBox x = Ui.num(this, a.x, 0, 9999, 1, 130), y = Ui.num(this, a.y, 0, 9999, 1, 130);
+            b.addView(Ui.row(this, sw && a.mode == 1 ? "곡선 시작 위치 (통째로 옮겨짐)" : pinch ? "가운데 위치" : "위치", Ui.text(this, "X", 14, Ui.TEXT, true), x, Ui.text(this, "Y", 14, Ui.TEXT, true), y));
+            commit.add(() -> {
+                int dx = x.get() - a.x, dy = y.get() - a.y;
+                if (sw && a.mode == 1) { a.text = Points.shift(a.text, dx, dy); a.x2 += dx; a.y2 += dy; }
+                a.x = x.get(); a.y = y.get();
+            });
+        }
+        if (sw && a.mode != 1) {
+            Ui.NumBox x2 = Ui.num(this, a.x2, 0, 9999, 1, 130), y2 = Ui.num(this, a.y2, 0, 9999, 1, 130);
+            b.addView(Ui.row(this, "끝 위치", Ui.text(this, "X", 14, Ui.TEXT, true), x2, Ui.text(this, "Y", 14, Ui.TEXT, true), y2));
+            commit.add(() -> { a.x2 = x2.get(); a.y2 = y2.get(); });
+        }
+        if (pinch) {
+            Ui.NumBox r = Ui.num(this, a.x2, Ui.dp(40), 4000, Ui.dp(10), 170);
+            b.addView(Ui.row(this, "손가락 벌리는 거리 px", r));
+            commit.add(() -> a.x2 = r.get());
+        }
+        Ui.NumBox hold = Ui.num(this, a.hold, 0, 59000, 10, 170), wait = Ui.num(this, a.wait, 0, 3600000, 50, 170),
+                rnd = Ui.num(this, a.rand, 0, 600000, 10, 170), cnt = Ui.num(this, Math.max(1, a.count), 1, 10000, 1, 170);
+        b.addView(Ui.row(this, (sw ? "움직이는 시간" : pinch ? "핀치 시간" : "누르는 시간") + " ms (0 = 기본)", hold));
+        b.addView(Ui.row(this, "다음까지 대기 ms (0 = 기본 " + Store.s.clickInterval + ")", wait));
+        b.addView(Ui.row(this, "대기 랜덤 추가 ms", rnd));
+        b.addView(Ui.row(this, "반복 횟수", cnt));
+        commit.add(() -> { a.hold = hold.get(); a.wait = wait.get(); a.rand = rnd.get(); a.count = cnt.get(); });
+        if (idx > 0) {
+            Switch m = Ui.sw(this, a.multi);
+            b.addView(switchRow("앞 과녁과 동시에", "여러 손가락으로 같은 순간에 눌러요 (화면 위치가 있는 과녁끼리만)", m));
+            commit.add(() -> a.multi = m.isChecked());
+        }
+        if (T.TAP.equals(a.type) && a.mode == 6) {
+            TextView ap = Ui.btn(this, "📱 " + (a.text == null || a.text.isEmpty() ? "앱 고르기" : a.text + " (바꾸기)"), Ui.PANEL);
+            ap.setOnClickListener(v -> chooseAppFor(a, false));
+            b.addView(ap, Ui.lpm(-1, -2, 0, 8, 0, 0));
+        }
+        ScrollView sv = new ScrollView(this); sv.addView(b);
+        AlertDialog d = new AlertDialog.Builder(this, Ui.dlg()).setView(sv)
+                .setPositiveButton("확인", (x, w) -> { for (Runnable r : commit) r.run(); if (a.mode == 6 && T.TAP.equals(a.type) && (a.pkg == null || a.pkg.isEmpty())) chooseAppFor(a, false); targetsChanged(); })
+                .setNegativeButton("취소", null).create();
+        d.show();
+        d.getWindow().setBackgroundDrawable(Ui.roundStroke(Ui.BG, 16, Ui.LINE));
+    }
+
+    void chooseAppFor(Act a, boolean back) {
+        new ActEditor(this, new Macro(), new Act(), x -> { }).chooseApp((pkg, label) -> {
+            a.pkg = pkg; a.text = label; a.mode = 6;
+            targetsChanged();
+            toast("「" + label + "」 실행 과녁으로 정했어요");
+            if (back) moveTaskToBack(true);
+        });
+    }
+
     // ===================== 메인 =====================
     void pageHome(LinearLayout box) {
         if (Svc.I == null) box.addView(permCard(), Ui.cardLp());
@@ -634,6 +798,7 @@ public class MainActivity extends Activity {
         box.addView(info, Ui.lpm(-1, -2, 16, 0, 16, 8));
         String[][] items = {
                 {"points", "설정", "터치 빈도 · 시간 · 반복 · 랜덤"},
+                {"targets", "과녁 목록 편집", "순서 · 값 · 동시 동작 · 앱 실행"},
                 {"saved", "설정값 저장", "과녁 저장 · 불러오기 · 내보내기"},
                 {"custom", "사용자 정의", "테마 · 막대 모양 · 과녁 크기"},
                 {"list", "고급 매크로", "조건 · 이미지 찾기 · 녹화 · 예약"},
@@ -784,11 +949,23 @@ public class MainActivity extends Activity {
             r.addView(del, Ui.lpm(Ui.dp(44), -2, 0, 0, 4, 0));
             r.addView(ex, Ui.lpm(Ui.dp(44), -2, 0, 0, 0, 0));
             c.addView(r);
-            c.setOnLongClickListener(v -> { askName(m.name, n -> { if (m.name.equals(Store.cur.name)) Store.cur.name = n; m.name = n; Store.save(); render(); }); return true; });
+            c.setOnLongClickListener(v -> {
+                int i = Store.sets.indexOf(m);
+                new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle(m.name)
+                        .setItems(new String[]{"이름 바꾸기", "복제", "위로", "아래로", "맨 위로"}, (d, w) -> {
+                            if (w == 0) { askName(m.name, n -> { if (m.name.equals(Store.cur.name)) Store.cur.name = n; m.name = n; Store.save(); render(); }); return; }
+                            if (w == 1) { Macro c2 = m.copy(); c2.name = uniqueSet(m.name + " 복사"); Store.sets.add(i + 1, c2); }
+                            if (w == 2 && i > 0) Store.sets.add(i - 1, Store.sets.remove(i));
+                            if (w == 3 && i < Store.sets.size() - 1) Store.sets.add(i + 1, Store.sets.remove(i));
+                            if (w == 4) Store.sets.add(0, Store.sets.remove(i));
+                            Store.save(); render();
+                        }).show();
+                return true;
+            });
             box.addView(c, Ui.cardLp());
         }
         if (Store.sets.isEmpty()) { TextView e = tip("아직 저장된 설정이 없어요. 과녁을 놓은 뒤 「현재 좌표 저장하기」를 누르세요."); e.setGravity(Gravity.CENTER); box.addView(e, Ui.lpm(-1, -2, 20, 16, 20, 4)); }
-        else box.addView(tip("이름을 바꾸려면 카드를 길게 누르세요."), Ui.lpm(-1, -2, 18, 4, 18, 4));
+        else box.addView(tip("카드를 길게 누르면 이름 바꾸기 · 복제 · 순서 바꾸기"), Ui.lpm(-1, -2, 18, 4, 18, 4));
     }
 
     void saveInto(Macro m) {
@@ -858,6 +1035,34 @@ public class MainActivity extends Activity {
         sz.addView(numRow("과녁 불투명도", null, st.targetAlpha, 15, 100, 5, "%", v -> { st.targetAlpha = v; if (Svc.I != null) Svc.I.applyTargetVisibility(); }));
         sz.addView(numRow("막대 불투명도", null, st.barAlpha, 20, 100, 5, "%", v -> { st.barAlpha = v; if (Svc.I != null && Svc.I.panel != null) Svc.I.panel.setAlpha(v / 100f); }));
         box.addView(sz, Ui.cardLp());
+
+        LinearLayout bi = Ui.card(this, "막대에 보일 버튼");
+        bi.addView(tip("▶ 와 ✕ 는 항상 보여요."));
+        java.util.Set<String> want = new java.util.LinkedHashSet<>(java.util.Arrays.asList((st.barItems == null ? "" : st.barItems).split(",")));
+        for (int i = 0; i < Svc.BAR_ALL.length; i++) {
+            final String id = Svc.BAR_ALL[i];
+            Switch b = Ui.sw(this, want.contains(id));
+            b.setOnCheckedChangeListener((v, on) -> {
+                java.util.Set<String> w2 = new java.util.LinkedHashSet<>(java.util.Arrays.asList((st.barItems == null ? "" : st.barItems).split(",")));
+                if (on) w2.add(id); else w2.remove(id);
+                StringBuilder sb = new StringBuilder();
+                for (String k : Svc.BAR_ALL) if (w2.contains(k)) { if (sb.length() > 0) sb.append(','); sb.append(k); }
+                st.barItems = sb.toString(); Store.save();
+                if (Svc.I != null) Svc.I.restyle();
+            });
+            LinearLayout r = Ui.hbox(this);
+            r.addView(Ui.text(this, Svc.BAR_NAMES[i], 14, Ui.TEXT, false), new LinearLayout.LayoutParams(0, -2, 1));
+            r.addView(b);
+            r.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            bi.addView(r);
+        }
+        Switch tm = Ui.sw(this, st.showTimer);
+        tm.setOnCheckedChangeListener((v, b) -> { st.showTimer = b; Store.save(); });
+        bi.addView(switchRow("실행 중 시간 표시", "실행 표시줄에 경과 시간을 보여요", tm));
+        Switch ex = Ui.sw(this, st.extraStart);
+        ex.setOnCheckedChangeListener((v, b) -> { st.extraStart = b; Store.save(); if (Svc.I != null) Svc.I.showExtra(); });
+        bi.addView(switchRow("따로 떠 있는 시작 버튼", "막대와 떨어진 곳에 ▶ 버튼을 하나 더 띄워요 (끌어서 옮기기)", ex));
+        box.addView(bi, Ui.cardLp());
 
         LinearLayout etc = Ui.card(this, "다루는 방법");
         etc.addView(Ui.text(this, "과녁 설정 여는 방법", 14, Ui.TEXT, true));
@@ -942,6 +1147,21 @@ public class MainActivity extends Activity {
             ok.addView(a, Ui.lpm(-1, -2, 0, 8, 0, 0));
             box.addView(ok, Ui.cardLp());
         }
+        LinearLayout bat = Ui.card(this, "배터리 최적화");
+        boolean ign = false;
+        try { ign = ((android.os.PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName()); } catch (Exception ignored) { }
+        bat.addView(Ui.text(this, ign ? "✔ 배터리 최적화에서 빠져 있어요" : "배터리 최적화가 켜져 있어요", 15, Ui.TEXT, true));
+        bat.addView(tip("오래 돌리다가 매크로가 저절로 꺼지면 꺼 주세요. (삼성: 설정 → 배터리 → 백그라운드 사용 제한에서도 「사용 안 하는 앱」에서 빼기)"));
+        if (!ign) {
+            TextView bb = Ui.btn(this, "배터리 최적화 끄기", Ui.ACC);
+            bb.setOnClickListener(v -> {
+                try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+                catch (Exception e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+            });
+            bat.addView(bb, Ui.lpm(-1, -2, 0, 8, 0, 0));
+        }
+        box.addView(bat, Ui.cardLp());
+
         com.chiro.macropro.Settings st = Store.s;
         LinearLayout c = Ui.card(this, "기본 설정");
         Switch panel = Ui.sw(this, st.panel);
@@ -1006,6 +1226,7 @@ public class MainActivity extends Activity {
                 {"도구 막대", "▶ 시작 / ■ 정지\n＋ 터치 과녁 추가\n↗ 스와이프 과녁 추가 (시작 → 끝 두 개)\n－ 마지막 과녁 지우기\n💾 이름 정해서 저장 · 저장된 설정 불러오기\n⚙ 이 앱 설정 열기\n👁 과녁 숨기기 / 보이기\n≡ 간단히 접기 (▶ 길게 누르면 다시 펼침)\n✕ 닫기\n어느 버튼이든 끌면 막대가 움직여요."},
                 {"과녁", "끌어서 위치를 옮겨요. 길게 누르면(사용자 정의에서 한 번 누르기로 바꿀 수 있어요) 그 과녁만 동작 종류(터치·두 번·길게·뒤로·홈·알림창), 누르는 시간, 대기, 랜덤, 반복 횟수를 따로 정하거나 지우고 순서를 바꿀 수 있어요. 점선 동그라미는 스와이프 끝, 네모는 뒤로·홈·알림창이에요."},
                 {"실행 중", "▶를 누르면 막대가 실행 표시줄로 바뀌어요. ⏸ 일시정지 · ■ 정지, 몇 번째 과녁인지, 몇 바퀴째인지, 경과 시간이 보여요. 전화가 오면 자동으로 멈춰요."},
+                {"새 과녁 종류", "＋를 길게 누르면 종류를 골라요: 터치 · 두 번 · 길게 · 스와이프 · 곡선 그리기 · 핀치 확대/축소 · 뒤로 · 홈 · 알림창 · 앱 실행.\n곡선: 손가락으로 길을 그리면 그대로 따라가요.\n동시 동작: 과녁 설정에서 「앞 과녁과 동시에」를 켜면 여러 손가락으로 한 번에 눌러요.\n● 녹화: 막대의 ●를 누르고 평소처럼 하면, 끝낼 때 과녁으로 바뀌어요."},
                 {"설정 · 설정값 저장", "[설정]: 터치 빈도, 터치 시간, 반복 횟수, 랜덤 거리, 스와이프 시간 + 빠른 설정\n[설정값 저장]: 과녁 배치를 이름 붙여 저장 · 불러오기 · 파일로 내보내기 · 가져오기"},
                 {"고급 매크로", "색 찾기 · 이미지 찾기 · 조건 분기 · 반복 · 녹화 · 예약 시작 · 앱 실행 · 글자 입력이 필요할 때 써요. 목록의 ▶로 실행하고, 도구 막대의 ■로 멈춰요."},
                 {"알아 두기", "· 온라인 게임은 자동 터치를 감지해서 계정을 정지할 수 있어요. 혼자 하는 게임이나 반복 작업에 쓰세요.\n· 화면을 돌리면 좌표가 달라져요.\n· 접근성 권한이 풀리면 [권한 · 앱 정보]에서 다시 켜 주세요."},

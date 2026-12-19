@@ -17,7 +17,7 @@ import java.util.List;
 final class T {
     static final String TAP = "tap", LONG = "long", SWIPE = "swipe", DELAY = "delay", COLOR = "color", IMAGE = "image",
             LOOP = "loop", LOOPEND = "loopend", LABEL = "label", GOTO = "goto", CALL = "call", STOP = "stop",
-            GLOBAL = "global", APP = "app", TEXT = "text", NOTIFY = "notify", COMMENT = "comment";
+            GLOBAL = "global", APP = "app", TEXT = "text", NOTIFY = "notify", COMMENT = "comment", PINCH = "pinch";
 
     static final String[][] GROUPS = {
             {"터치", TAP, LONG, SWIPE},
@@ -68,6 +68,7 @@ class Act {
     public int mode = 0;
     public int jitter = 0;
     public int hold = 0, wait = 0;
+    public boolean multi = false;
     public boolean off = false;
 
     Act copy() { return (Act) Store.fromJson(new Act(), Store.toJson(this)); }
@@ -106,6 +107,9 @@ class Settings {
     public int stopMode = 0, stopSec = 600, loopDelay = 0, startDelay = 0, startAt = 1, holdRand = 0;
     public int targetAlpha = 100, barAlpha = 100;
     public boolean snapEdge = false, tapToEdit = false, stopOnCall = true;
+    public String barItems = "add,swipe,curve,minus,rec,save,list,gear,eye,menu";
+    public boolean showTimer = true, extraStart = false;
+    public int extraX = -1, extraY = -1;
     public int lastUpdateCheck = 0;
 }
 
