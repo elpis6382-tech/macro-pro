@@ -133,7 +133,9 @@ final class Updater {
         ProgressBar pb = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
         box.addView(t); box.addView(pb, Ui.lpm(-1, -2, 0, 12, 0, 0));
-        AlertDialog dlg = new AlertDialog.Builder(a, Ui.dlgAlert()).setView(box).setCancelable(false).create();
+        final boolean[] stop = {false};
+        AlertDialog dlg = new AlertDialog.Builder(a, Ui.dlgAlert()).setView(box).setCancelable(false)
+                .setNegativeButton("취소", (d, w) -> stop[0] = true).create();
         dlg.show();
         Handler h = new Handler(Looper.getMainLooper());
         new Thread(() -> {
@@ -145,6 +147,7 @@ final class Updater {
                 try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(f)) {
                     byte[] buf = new byte[65536]; long got = 0; int n, last = -1;
                     while ((n = in.read(buf)) > 0) {
+                        if (stop[0]) throw new java.io.InterruptedIOException();
                         o.write(buf, 0, n); got += n;
                         int pct = total > 0 ? (int) (got * 100 / total) : 0;
                         if (pct != last) { last = pct; final int p = pct; h.post(() -> { pb.setProgress(p); t.setText("받는 중… " + p + "%"); }); }
@@ -152,7 +155,8 @@ final class Updater {
                 }
                 c.disconnect();
                 if (f.length() < 10000) err = "받은 파일이 이상해요";
-            } catch (Exception e) { err = "받기 실패: 인터넷 연결을 확인해 주세요"; }
+            } catch (java.io.InterruptedIOException e) { err = "업데이트를 취소했어요"; f.delete();
+            } catch (Exception e) { err = stop[0] ? "업데이트를 취소했어요" : "받기 실패: 인터넷 연결을 확인해 주세요"; }
             final String fe = err;
             h.post(() -> {
                 dlg.dismiss();

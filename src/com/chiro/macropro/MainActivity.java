@@ -110,6 +110,13 @@ public class MainActivity extends Activity {
             h.postDelayed(this::chooseAppForRecording, 200);
             return;
         }
+        if (i.getBooleanExtra("newApp", false)) {
+            i.removeExtra("newApp");
+            h.postDelayed(() -> ActEditor.appDialog(this, "실행할 앱 고르기", ActEditor.launcherApps(this),
+                    (pkg, label) -> { moveTaskToBack(true); if (Svc.I != null) Svc.I.newAppChosen(pkg, label); },
+                    () -> { moveTaskToBack(true); if (Svc.I != null) Svc.I.newAppChosen(null, null); }), 200);
+            return;
+        }
         int pa = i.getIntExtra("pickApp", -1);
         if (pa >= 0) {
             i.removeExtra("pickApp");
@@ -310,7 +317,7 @@ public class MainActivity extends Activity {
         });
         TextView imp = Ui.btn(this, "📂 불러오기", Ui.LINE);
         imp.setOnClickListener(v -> new AlertDialog.Builder(this, Ui.dlgAlert())
-                .setItems(new String[]{"📂 파일에서 불러오기", "📋 복사한 글에서 불러오기"}, (d, w) -> { if (w == 0) importFile(); else importClip(); }).show());
+                .setItems(new String[]{"📂 파일에서 불러오기", "📋 복사한 글에서 불러오기"}, (d, w) -> { if (w == 0) importFile(); else importClip(); }).setNegativeButton("취소", null).show());
         top.addView(add, Ui.weight(1)); top.addView(imp, Ui.weight(1));
         box.addView(top, Ui.lpm(-1, -2, 9, 4, 9, 4));
         box.addView(tip("조건·이미지 찾기·녹화가 들어가는 매크로예요. ▶를 누르면 1초 뒤 실행되고, 멈출 땐 도구 막대의 ■. 카드를 누르면 편집해요."), Ui.lpm(-1, -2, 14, 0, 14, 4));
@@ -387,7 +394,7 @@ public class MainActivity extends Activity {
                     else if (w == 2) { copyText("매크로", Backup.build(java.util.Collections.singletonList(m), false, "macros")); toast("복사됐어요. 카톡 등에 붙여 넣어 보관·공유하세요."); }
                     else if (w == 3) confirm("동작을 전부 지울까요?", () -> { m.acts.clear(); Store.save(); render(); });
                     else confirm("\"" + m.name + "\" 매크로를 지울까요?", () -> { Store.macros.remove(m); Store.s.selected = 0; Store.save(); go("list"); });
-                }).show());
+                }).setNegativeButton("취소", null).show());
         top.addView(back, Ui.lpm(-2, -2, 0, 0, 8, 0));
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         top.addView(more);
@@ -416,7 +423,7 @@ public class MainActivity extends Activity {
                 .setItems(new String[]{"어디서나 실행", "특정 앱에서만 실행…"}, (d, w) -> {
                     if (w == 0) { m.onlyPkg = ""; m.onlyName = ""; Store.save(); render(); }
                     else new ActEditor(this, m, new Act(), x -> { }).chooseApp((pkg, label) -> { m.onlyPkg = pkg; m.onlyName = label; Store.save(); render(); });
-                }).show());
+                }).setNegativeButton("취소", null).show());
         c.addView(Ui.row(this, "실행할 곳 (다른 앱이면 그 앱으로 돌아올 때까지 멈춤)", only));
         Spinner trig = Ui.spinner(this, new String[]{"없음 (버튼으로만 시작)", "정해진 시각에", "특정 위치에 색이 보이면", "화면에 그림이 보이면"}, m.trig);
         c.addView(Ui.row(this, "자동 시작", trig));
@@ -506,7 +513,7 @@ public class MainActivity extends Activity {
                         case 7: m.acts.remove(i); break;
                     }
                     Store.save(); render();
-                }).show();
+                }).setNegativeButton("취소", null).show();
     }
 
     void addActMenu(Macro m, int at) {
@@ -532,7 +539,7 @@ public class MainActivity extends Activity {
             if ((g.length - 1) % 2 == 1) row.addView(new View(this), Ui.weight(1));
         }
         ScrollView sv = new ScrollView(this); sv.addView(box);
-        dlg[0] = new AlertDialog.Builder(this, Ui.dlg()).setView(sv).setNegativeButton("닫기", null).create();
+        dlg[0] = new AlertDialog.Builder(this, Ui.dlg()).setView(sv).setNegativeButton("취소", null).create();
         dlg[0].show();
         dlg[0].getWindow().setBackgroundDrawable(Ui.round(Ui.BG, 18));
     }
@@ -655,7 +662,7 @@ public class MainActivity extends Activity {
                 acts.add(a);
                 if (a.mode == 6 && T.TAP.equals(a.type)) chooseAppFor(a, false);
                 targetsChanged();
-            }).show();
+            }).setNegativeButton("취소", null).show();
         });
         clear.setOnClickListener(v -> { if (!acts.isEmpty()) confirm("과녁 " + acts.size() + "개를 모두 지울까요?", () -> { acts.clear(); targetsChanged(); }); });
         top.addView(add, Ui.weight(1)); top.addView(clear, Ui.weight(1));
@@ -693,7 +700,7 @@ public class MainActivity extends Activity {
                             else if (w == 2) acts.add(acts.remove(idx));
                             else acts.remove(idx);
                             targetsChanged();
-                        }).show();
+                        }).setNegativeButton("취소", null).show();
                 return true;
             });
             list.addView(row, Ui.lpm(-1, -2, 0, 3, 0, 3));
@@ -773,30 +780,21 @@ public class MainActivity extends Activity {
 
     // 녹화 중 「앱 실행」 끼워 넣기
     void chooseAppForRecording() {
-        android.content.pm.PackageManager pm = getPackageManager();
-        Intent li = new Intent(Intent.ACTION_MAIN); li.addCategory(Intent.CATEGORY_LAUNCHER);
-        java.util.List<android.content.pm.ResolveInfo> list = pm.queryIntentActivities(li, 0);
-        java.util.List<String[]> apps = new java.util.ArrayList<>();
-        for (android.content.pm.ResolveInfo r : list) {
-            if (r.activityInfo.packageName.equals(getPackageName())) continue;
-            apps.add(new String[]{String.valueOf(r.loadLabel(pm)), r.activityInfo.packageName});
-        }
-        java.util.Collections.sort(apps, (p, q) -> p[0].compareTo(q[0]));
-        String[] ns = new String[apps.size()];
-        for (int k = 0; k < ns.length; k++) ns[k] = apps.get(k)[0];
         final boolean[] picked = {false};
-        AlertDialog d = new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle("녹화에 넣을 앱")
-                .setItems(ns, (x, w) -> { picked[0] = true; moveTaskToBack(true); if (Svc.I != null) Svc.I.recAddApp(apps.get(w)[1], apps.get(w)[0]); })
-                .setNegativeButton("취소", null).create();
-        d.setOnDismissListener(x -> { if (!picked[0]) { moveTaskToBack(true); if (Svc.I != null) Svc.I.recAppCancel(); } });
-        d.show();
+        ActEditor.appDialog(this, "녹화에 넣을 앱", ActEditor.launcherApps(this),
+                (pkg, label) -> { picked[0] = true; moveTaskToBack(true); if (Svc.I != null) Svc.I.recAddApp(pkg, label); },
+                () -> { moveTaskToBack(true); if (Svc.I != null) Svc.I.recAppCancel(); });
     }
 
     void chooseAppFor(Act a, boolean back) {
-        new ActEditor(this, new Macro(), new Act(), x -> { }).chooseApp((pkg, label) -> {
+        ActEditor.appDialog(this, "실행할 앱 고르기", ActEditor.launcherApps(this), (pkg, label) -> {
             a.pkg = pkg; a.text = label; a.mode = 6;
             targetsChanged();
             toast("「" + label + "」 실행 과녁으로 정했어요");
+            if (back) moveTaskToBack(true);
+        }, () -> {
+            // 앱을 안 고른 새 앱 과녁은 지우기
+            if ((a.pkg == null || a.pkg.isEmpty()) && a.mode == 6) { Store.cur.acts.remove(a); targetsChanged(); }
             if (back) moveTaskToBack(true);
         });
     }
@@ -985,7 +983,7 @@ public class MainActivity extends Activity {
                             if (w == 3 && i < Store.sets.size() - 1) Store.sets.add(i + 1, Store.sets.remove(i));
                             if (w == 4) Store.sets.add(0, Store.sets.remove(i));
                             Store.save(); render();
-                        }).show();
+                        }).setNegativeButton("취소", null).show();
                 return true;
             });
             box.addView(c, Ui.cardLp());

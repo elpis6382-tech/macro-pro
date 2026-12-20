@@ -727,7 +727,7 @@ public class Svc extends AccessibilityService implements Host {
             case "back": a.mode = 3; break;
             case "home": a.mode = 4; break;
             case "notif": a.mode = 5; break;
-            case "app": a.mode = 6; break;
+            case "app": pickNewApp(a); return;
             case "swipe": a.type = T.SWIPE; a.y = SH * 62 / 100; a.x2 = a.x; a.y2 = SH * 40 / 100; break;
             case "pinchOut": case "pinchIn": a.type = T.PINCH; a.x = SW / 2; a.y = SH / 2; a.x2 = Ui.dp(130); a.mode = kind.equals("pinchIn") ? 1 : 0; break;
         }
@@ -745,6 +745,27 @@ public class Svc extends AccessibilityService implements Host {
         if (T.SWIPE.equals(a.type) && a.mode != 1) addTView(a, true);
     }
 
+    // 앱 실행 과녁: 앱을 먼저 고르고, 고른 경우에만 추가
+    Act pendingApp;
+    void pickNewApp(Act a) {
+        a.mode = 6;
+        pendingApp = a;
+        Intent i = new Intent(this, MainActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        i.putExtra("newApp", true);
+        startActivity(i);
+    }
+    void newAppChosen(String pkg, String label) {
+        Act a = pendingApp; pendingApp = null;
+        if (a == null || pkg == null) return;
+        a.pkg = pkg; a.text = label;
+        Store.cur.acts.add(a);
+        addTViews(a);
+        renumber(); barToTop();
+        Store.save(); changed();
+        toast("「" + label + "」 실행 과녁을 추가했어요");
+    }
+
     void pickAppFor(Act a) {
         Intent i = new Intent(this, MainActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -758,26 +779,43 @@ public class Svc extends AccessibilityService implements Host {
         Ui.theme(this);
         Context c = this;
         LinearLayout box = Ui.vbox(c);
-        box.setBackground(Ui.roundStroke(Ui.BG, 14, Ui.TEXT));
-        box.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(10));
-        box.addView(Ui.text(c, "어떤 동작을 추가할까요?", 16, Ui.TEXT, true), Ui.lpm(-1, -2, 0, 0, 0, 6));
-        String[][] it = {{"tap", "터치"}, {"double", "두 번 터치"}, {"long", "길게 누르기"}, {"swipe", "스와이프"}, {"curve", "곡선 그리기"},
-                {"pinchOut", "핀치 확대"}, {"pinchIn", "핀치 축소"}, {"back", "뒤로 버튼"}, {"home", "홈 버튼"}, {"notif", "알림창 열기"}, {"app", "앱 실행"}};
-        LinearLayout row = null;
-        for (int i = 0; i < it.length; i++) {
-            if (i % 2 == 0) { row = Ui.hbox(c); box.addView(row); }
-            final String k = it[i][0];
-            TextView b = Ui.btn(c, it[i][1], Ui.PANEL);
-            b.setTextSize(13);
-            b.setOnClickListener(v -> { closeEditor(); addKind(k); });
-            row.addView(b, Ui.weight(1));
+        box.setBackground(Ui.roundStroke(Ui.BG, 16, Ui.TEXT));
+        box.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(10));
+        box.addView(Ui.text(c, "어떤 과녁을 추가할까요?", 16, Ui.TEXT, true), Ui.lpm(-1, -2, 4, 0, 0, 2));
+        String[][][] groups = {
+                {{"누르기"}, {"tap", "plus", "터치"}, {"double", "plus", "두 번 터치"}, {"long", "plus", "길게 누르기"}},
+                {{"움직이기"}, {"swipe", "swipe", "스와이프"}, {"curve", "curve", "곡선 그리기"}, {"pinchOut", "pinch", "핀치 확대"}, {"pinchIn", "pinch", "핀치 축소"}},
+                {{"버튼 · 앱"}, {"back", "back", "뒤로"}, {"home", "home", "홈"}, {"notif", "notif", "알림창"}, {"app", "apps", "앱 실행"}}};
+        for (String[][] g : groups) {
+            box.addView(Ui.text(c, g[0][0], 12, Ui.SUB, true), Ui.lpm(-1, -2, 4, 10, 0, 2));
+            LinearLayout row = null;
+            int cols = 2;
+            for (int i = 1; i < g.length; i++) {
+                if ((i - 1) % cols == 0) { row = Ui.hbox(c); box.addView(row, Ui.lp(-1, -2)); }
+                final String k = g[i][0];
+                LinearLayout b = Ui.hbox(c);
+                b.setBackground(Ui.roundStroke(Ui.PANEL, 12, Ui.LINE));
+                b.setPadding(Ui.dp(8), Ui.dp(7), Ui.dp(8), Ui.dp(7));
+                Ico ic = new Ico(c, g[i][1], false); ic.setClickable(false);
+                b.addView(ic, Ui.lp(Ui.dp(24), Ui.dp(24)));
+                TextView tv = Ui.text(c, g[i][2], 13, Ui.TEXT, true);
+                tv.setSingleLine(true);
+                b.addView(tv, Ui.lpm(-2, -2, 6, 0, 0, 0));
+                b.setClickable(true);
+                b.setOnClickListener(v -> { closeEditor(); addKind(k); });
+                row.addView(b, Ui.weight(1));
+            }
+            // 줄을 다 채우지 못하면 빈 칸(높이 0)으로 맞추기
+            int left = (g.length - 1) % cols;
+            if (left != 0) for (int j = left; j < cols; j++) row.addView(new android.widget.Space(c), Ui.weight(1));
         }
-        row.addView(new View(c), Ui.weight(1));
-        TextView cancel = Ui.btn(c, "닫기", Ui.ACC);
+        TextView cancel = Ui.btn(c, "취소", Ui.ACC);
         cancel.setOnClickListener(v -> closeEditor());
-        box.addView(cancel, Ui.lpm(-1, -2, 3, 8, 3, 0));
-        WindowManager.LayoutParams lp = overlayLp(Math.min(SW - Ui.dp(24), Ui.dp(330)), -2, true);
-        lp.x = (SW - lp.width) / 2; lp.y = SH / 5;
+        box.addView(cancel, Ui.lpm(-1, -2, 3, 12, 3, 0));
+        WindowManager.LayoutParams lp = overlayLp(Math.min(SW - Ui.dp(24), Ui.dp(340)), -2, true);
+        lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        box.setOnTouchListener((v, e) -> { if (e.getActionMasked() == MotionEvent.ACTION_OUTSIDE) { closeEditor(); return true; } return false; });
+        lp.x = (SW - lp.width) / 2; lp.y = SH / 6;
         tEditor = box;
         wm.addView(box, lp);
     }
@@ -798,7 +836,7 @@ public class Svc extends AccessibilityService implements Host {
                     p.setColor(pass == 0 ? (Ui.BG & 0x00FFFFFF) | 0xCC000000 : Ui.TEXT); p.setStrokeWidth(Ui.dp(pass == 0 ? 6 : 2.5f));
                     for (int i = 1; i < pts.size(); i++) c.drawLine(pts.get(i - 1)[0] - loc[0], pts.get(i - 1)[1] - loc[1], pts.get(i)[0] - loc[0], pts.get(i)[1] - loc[1], p);
                 }
-                String hint = "손가락으로 따라갈 길을 그리세요  (취소: 이 글자)";
+                String hint = "손가락으로 따라갈 길을 그리세요    ✕ 취소";
                 p.setStyle(Paint.Style.FILL); p.setTextSize(Ui.dp(14)); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                 float tw = p.measureText(hint), cx = getWidth() / 2f, top = Ui.dp(90);
                 p.setColor(Ui.BG); c.drawRoundRect(new RectF(cx - tw / 2 - Ui.dp(14), top, cx + tw / 2 + Ui.dp(14), top + Ui.dp(40)), Ui.dp(10), Ui.dp(10), p);
@@ -1015,7 +1053,17 @@ public class Svc extends AccessibilityService implements Host {
     }
 
     // ---------- 과녁 하나 설정 (길게 누르기) ----------
+    // 과녁 설정창 「취소」용: 열 때 모습을 기억
+    Act editSnap, editSnapAct;
+    static void copyInto(Act from, Act to) {
+        for (java.lang.reflect.Field f : Act.class.getFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || java.lang.reflect.Modifier.isFinal(f.getModifiers())) continue;
+            try { f.set(to, f.get(from)); } catch (Exception ignored) { }
+        }
+    }
+
     void openEditor(Act a) {
+        if (editSnapAct != a) { editSnapAct = a; editSnap = a.copy(); }
         closeEditor();
         Ui.theme(this);
         Context c = this;
@@ -1083,13 +1131,22 @@ public class Svc extends AccessibilityService implements Host {
             box.addView(mr, Ui.lpm(-1, -2, 0, 8, 0, 0));
         }
         LinearLayout btns = Ui.hbox(c);
-        TextView del = Ui.btn(c, "삭제", Ui.PANEL), up = Ui.btn(c, "순서 ↑", Ui.PANEL), ok = Ui.btn(c, "닫기", Ui.ACC);
-        btns.addView(del, Ui.weight(1)); btns.addView(up, Ui.weight(1)); btns.addView(ok, Ui.weight(1));
+        TextView del = Ui.btn(c, "삭제", Ui.PANEL), up = Ui.btn(c, "순서 ↑", Ui.PANEL);
+        btns.addView(del, Ui.weight(1)); btns.addView(up, Ui.weight(1));
         box.addView(btns, Ui.lpm(-1, -2, 0, 10, 0, 0));
+        LinearLayout btns2 = Ui.hbox(c);
+        TextView no = Ui.btn(c, "취소", Ui.PANEL), ok = Ui.btn(c, "확인", Ui.ACC);
+        btns2.addView(no, Ui.weight(1)); btns2.addView(ok, Ui.weight(1));
+        box.addView(btns2, Ui.lpm(-1, -2, 0, 2, 0, 0));
+        no.setOnClickListener(v -> {
+            if (editSnap != null && editSnapAct == a) { copyInto(editSnap, a); Store.save(); }
+            editSnap = null; editSnapAct = null;
+            closeEditor(); reloadTargets(); changed();
+        });
         Runnable commit = () -> { a.hold = hold.value; a.wait = wait.value; a.rand = rnd2.value; a.count = cnt.value; Store.save(); renumber(); changed(); };
         hold.onChange = commit; wait.onChange = commit; rnd2.onChange = commit; cnt.onChange = commit;
-        ok.setOnClickListener(v -> closeEditor());
-        del.setOnClickListener(v -> { closeEditor(); removeTargetAct(a); });
+        ok.setOnClickListener(v -> { editSnap = null; editSnapAct = null; closeEditor(); });
+        del.setOnClickListener(v -> { editSnap = null; editSnapAct = null; closeEditor(); removeTargetAct(a); });
         up.setOnClickListener(v -> {
             List<Act> acts = Store.cur.acts; int i = acts.indexOf(a);
             if (i > 0) { acts.remove(i); acts.add(i - 1, a); Store.save(); renumber(); changed(); }
@@ -1378,10 +1435,11 @@ public class Svc extends AccessibilityService implements Host {
         Ico cam = new Ico(this, "photo", true);
         TextView t = Ui.text(this, save ? "이 화면 찍기" : "영역 고르기", 15, Ui.TEXT, true);
         t.setPadding(Ui.dp(4), 0, Ui.dp(10), 0);
-        Ico x = new Ico(this, "close", true);
+        TextView x = Ui.btn(this, "취소", Ui.PANEL);
+        x.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(6));
         bar.addView(cam, Ui.lp(Ui.dp(40), Ui.dp(40)));
         bar.addView(t);
-        bar.addView(x, Ui.lp(Ui.dp(40), Ui.dp(40)));
+        bar.addView(x, Ui.lpm(-2, -2, 2, 0, 2, 0));
         LinearLayout box = Ui.vbox(this);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.addView(bar);
@@ -1624,7 +1682,7 @@ public class Svc extends AccessibilityService implements Host {
         recTools.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
         rtlp = overlayLp(-2, -2, true);
         rtlp.x = Ui.dp(8); rtlp.y = SH / 3;
-        String[][] tools = {{"home", "홈"}, {"back", "뒤로"}, {"notif", "알림창"}, {"apps", "앱 실행"}, {"eye", "표시"}, {"undo", "되돌리기"}, {"pause", "일시정지"}};
+        String[][] tools = {{"home", "홈"}, {"back", "뒤로"}, {"notif", "알림창"}, {"apps", "앱 실행"}, {"eye", "표시"}, {"undo", "되돌리기"}, {"pause", "일시정지"}, {"close", "녹화 취소"}};
         for (String[] t : tools) {
             Ico ic = new Ico(this, t[0], false);
             if (t[0].equals("eye")) recEyeIco = ic;
@@ -1637,6 +1695,7 @@ public class Svc extends AccessibilityService implements Host {
                 case "apps": tap = this::recChooseApp; break;
                 case "eye": tap = () -> { recMarks = !recMarks; recEyeIco.set(recMarks ? "eye" : "eyeoff"); if (recView != null) recView.invalidate(); }; break;
                 case "undo": tap = this::recUndo; lng = () -> { recActs.clear(); lastUp = 0; recUpdate(); toast("녹화한 동작을 모두 지웠어요"); }; break;
+                case "close": tap = this::cancelRecord; break;
                 default: tap = this::recTogglePause;
             }
             winDrag(ic, recTools, rtlp, tap, lng);
@@ -1746,6 +1805,21 @@ public class Svc extends AccessibilityService implements Host {
             }
             return false;
         });
+    }
+
+    // 녹화 취소: 기록한 동작을 버리고 끝내기
+    void cancelRecord() {
+        recActs.clear();
+        recTargets = false;
+        Macro m = rec;
+        rec = null;
+        removeView(recView); recView = null;
+        recRemoveTools();
+        if (panel != null) panel.setVisibility(View.VISIBLE);
+        if (extra != null) extra.setVisibility(View.VISIBLE);
+        applyTargetVisibility();
+        toast("녹화를 취소했어요");
+        if (panel != null) buildBar(); changed();
     }
 
     void stopRecord() {

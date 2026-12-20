@@ -237,7 +237,7 @@ final class ActEditor {
                     String[] ns = new String[l.size()];
                     for (int i = 0; i < ns.length; i++) ns[i] = l.get(i).getName();
                     new AlertDialog.Builder(a, Ui.dlgAlert()).setTitle("그림 고르기")
-                            .setItems(ns, (d, w) -> { act.path = l.get(w).getAbsolutePath(); load.run(); }).show();
+                            .setItems(ns, (d, w) -> { act.path = l.get(w).getAbsolutePath(); load.run(); }).setNegativeButton("취소", null).show();
                 });
                 add(Ui.row(a, "찾을 그림", pathL));
                 add(Ui.row(a, null, cut, choose));
@@ -324,8 +324,71 @@ final class ActEditor {
         Collections.sort(apps, (p, q) -> p[0].compareTo(q[0]));
         String[] ns = new String[apps.size()];
         for (int k = 0; k < ns.length; k++) ns[k] = apps.get(k)[0];
-        new AlertDialog.Builder(a, Ui.dlgAlert()).setTitle("앱 고르기")
-                .setItems(ns, (d, w) -> cb.done(apps.get(w)[1], apps.get(w)[0])).show();
+        appDialog(a, "앱 고르기", apps, cb, null);
+    }
+
+    interface Cancel { void run(); }
+    // 검색되는 앱 목록 (아이콘 + 이름) · 취소 버튼
+    static void appDialog(android.app.Activity a, String title, List<String[]> apps, AppCb cb, Cancel onCancel) {
+        PackageManager pm = a.getPackageManager();
+        LinearLayout box = Ui.vbox(a);
+        box.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), 0);
+        EditText q = new EditText(a);
+        q.setHint("앱 이름 찾기");
+        q.setSingleLine(true);
+        q.setTextColor(Ui.TEXT); q.setHintTextColor(Ui.SUB);
+        box.addView(q, Ui.lp(-1, -2));
+        android.widget.ListView lv = new android.widget.ListView(a);
+        lv.setDivider(null);
+        box.addView(lv, Ui.lp(-1, Ui.dp(380)));
+        final List<String[]> shown = new ArrayList<>(apps);
+        final AlertDialog[] dd = new AlertDialog[1];
+        final boolean[] picked = {false};
+        android.widget.BaseAdapter ad = new android.widget.BaseAdapter() {
+            public int getCount() { return shown.size(); }
+            public Object getItem(int i) { return shown.get(i); }
+            public long getItemId(int i) { return i; }
+            public android.view.View getView(int i, android.view.View cv, android.view.ViewGroup parent) {
+                LinearLayout r = Ui.hbox(a);
+                r.setPadding(Ui.dp(4), Ui.dp(8), Ui.dp(4), Ui.dp(8));
+                android.widget.ImageView iv = new android.widget.ImageView(a);
+                try { iv.setImageDrawable(pm.getApplicationIcon(shown.get(i)[1])); } catch (Exception ignored) { }
+                r.addView(iv, Ui.lp(Ui.dp(32), Ui.dp(32)));
+                TextView t = Ui.text(a, shown.get(i)[0], 15, Ui.TEXT, false);
+                r.addView(t, Ui.lpm(-1, -2, 12, 0, 0, 0));
+                return r;
+            }
+        };
+        lv.setAdapter(ad);
+        q.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int c, int af) { }
+            public void onTextChanged(CharSequence s, int st, int b, int c) { }
+            public void afterTextChanged(android.text.Editable e) {
+                String k = e.toString().trim().toLowerCase();
+                shown.clear();
+                for (String[] p : apps) if (k.isEmpty() || p[0].toLowerCase().contains(k)) shown.add(p);
+                ad.notifyDataSetChanged();
+            }
+        });
+        lv.setOnItemClickListener((p, v, i, id) -> { picked[0] = true; String[] x = shown.get(i); dd[0].dismiss(); cb.done(x[1], x[0]); });
+        dd[0] = new AlertDialog.Builder(a, Ui.dlgAlert()).setTitle(title).setView(box)
+                .setNegativeButton("취소", null).create();
+        dd[0].setOnDismissListener(x -> { if (!picked[0] && onCancel != null) onCancel.run(); });
+        dd[0].show();
+    }
+
+    static List<String[]> launcherApps(android.app.Activity a) {
+        PackageManager pm = a.getPackageManager();
+        Intent i = new Intent(Intent.ACTION_MAIN); i.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<String[]> apps = new ArrayList<>();
+        for (ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+            String pkg = r.activityInfo.packageName;
+            if (pkg.equals(a.getPackageName())) continue;
+            boolean dup = false; for (String[] x : apps) if (x[1].equals(pkg)) { dup = true; break; }
+            if (!dup) apps.add(new String[]{String.valueOf(r.loadLabel(pm)), pkg});
+        }
+        Collections.sort(apps, (p, q) -> p[0].compareTo(q[0]));
+        return apps;
     }
 
     static void numInput(EditText e) { e.setInputType(InputType.TYPE_CLASS_NUMBER); }
