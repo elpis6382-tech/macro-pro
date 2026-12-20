@@ -1033,8 +1033,9 @@ namespace KeyMacroPro
                 f.Controls.Add(l);
                 int h = l.PreferredHeight + Th.P(20);
                 f.ClientSize = new Size(Th.P(410), h + Th.P(60));
-                var ok = new Btn(yes, Th.Accent, 110) { Location = new Point(Th.P(190), h + Th.P(10)) };
+                int ow = Math.Max(Th.P(110), TextRenderer.MeasureText(yes, Th.FB).Width + Th.P(36));
                 var no = new Btn("취소", Th.Panel2, 90) { Location = new Point(Th.P(306), h + Th.P(10)) };
+                var ok = new Btn(yes, Th.Accent) { Width = ow, Height = no.Height, Location = new Point(no.Left - Th.P(8) - ow, h + Th.P(10)) };
                 ok.Click += (a, b) => { f.DialogResult = DialogResult.OK; f.Close(); };
                 no.Click += (a, b) => { f.DialogResult = DialogResult.Cancel; f.Close(); };
                 f.AcceptButton = ok; f.CancelButton = no;
