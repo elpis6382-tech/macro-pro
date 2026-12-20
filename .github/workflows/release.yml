@@ -1,7 +1,6 @@
 name: 빌드 · 릴리스
+# 서명 키(KEYSTORE_B64, KEY_PASS)를 저장소 Secrets에 넣은 뒤 수동으로 실행하세요.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: write
