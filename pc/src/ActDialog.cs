@@ -67,6 +67,7 @@ namespace KeyMacroPro
         readonly Panel body;
         readonly List<string> labels, macros;
         readonly List<Action> commit = new List<Action>();
+        readonly List<Func<string>> checks = new List<Func<string>>();
         static readonly List<string> typeOrder = new List<string>();
 
         static ActDialog()
@@ -102,7 +103,11 @@ namespace KeyMacroPro
             var ok = new Btn("확인", Th.Accent, 110) { Dock = DockStyle.Right };
             var cancel = new Btn("취소", Th.Line, 90) { Dock = DockStyle.Right };
             var gap = new Panel { Dock = DockStyle.Right, Width = Th.P(8) };
-            ok.Click += (s, e) => { foreach (var c in commit) c(); DialogResult = DialogResult.OK; Close(); };
+            ok.Click += (s, e) =>
+            {
+                foreach (var ck in checks) { string m = ck(); if (m != null) { MessageBox.Show(this, m, "확인해 주세요"); return; } }
+                foreach (var c in commit) c(); DialogResult = DialogResult.OK; Close();
+            };
             cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
             bottom.Controls.Add(ok); bottom.Controls.Add(gap); bottom.Controls.Add(cancel);
             AcceptButton = ok; CancelButton = cancel;
@@ -253,7 +258,19 @@ namespace KeyMacroPro
             var fc = Cmb(dos, A.FailDo, v => A.FailDo = v, 150);
             var fl = Editable(labels, A.FailLabel, v => A.FailLabel = v, 150);
             Row("못 찾았을 때", fc, fl);
-            EventHandler u = (s, e) => { okl.Visible = okc.SelectedIndex == 1; fl.Visible = fc.SelectedIndex == 1; };
+            EventHandler u = (s, e) =>
+            {
+                okl.Visible = okc.SelectedIndex == 1; fl.Visible = fc.SelectedIndex == 1;
+                string first = null; foreach (var l in labels) { first = l; break; }
+                if (first != null && okc.SelectedIndex == 1 && okl.Text.Trim() == "") okl.Text = first;
+                if (first != null && fc.SelectedIndex == 1 && fl.Text.Trim() == "") fl.Text = first;
+            };
+            checks.Add(() =>
+            {
+                if (okc.SelectedIndex == 1 && okl.Text.Trim() == "") return "「찾았을 때 → 라벨로 이동」의 라벨을 골라 주세요.";
+                if (fc.SelectedIndex == 1 && fl.Text.Trim() == "") return "「못 찾았을 때 → 라벨로 이동」의 라벨을 골라 주세요.";
+                return null;
+            });
             okc.SelectedIndexChanged += u; fc.SelectedIndexChanged += u; u(null, null);
             Info("라벨로 이동: 같은 매크로 안의 「라벨」 줄로 건너뛰어요. 조건에 따라 다른 동작을 하게 만들 때 써요.");
         }
@@ -275,7 +292,7 @@ namespace KeyMacroPro
         // ---------- 종류별 화면 ----------
         void Build()
         {
-            commit.Clear();
+            commit.Clear(); checks.Clear();
             body.SuspendLayout();
             body.Controls.Clear();
             body.AutoScrollPosition = Point.Empty;

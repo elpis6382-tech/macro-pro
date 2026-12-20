@@ -94,7 +94,7 @@ namespace KeyMacroPro
             hooks.Mouse = OnMouse;
 
             ui.Interval = 120; ui.Tick += (s, e) => Tick(); ui.Start();
-            saveT.Interval = 700; saveT.Tick += (s, e) => { saveT.Stop(); st.Save(); };
+            saveT.Interval = 700; saveT.Tick += (s, e) => { saveT.Stop(); st.Save(); if (Store.LastError.Length > 0) Note("저장 실패: " + Store.LastError, true); };
 
             tray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, Text = "키 매크로 PRO", Visible = true };
             var tm = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), BackColor = Th.Panel, ForeColor = Th.Text, Font = Th.F };
@@ -112,6 +112,7 @@ namespace KeyMacroPro
             {
                 if (S.BarOn) fl.ShowBar();
                 if (Program.JustUpdated) Note("업데이트 완료! 지금 버전 " + Updater.Current, true);
+                if (Store.BrokenFile != null) Ask.Yes("매크로 파일을 못 읽었어요", "macros.json이 망가져서 예시 매크로로 시작했어요.\n원래 파일은 아래에 따로 남겨 뒀어요:\n" + Store.BrokenFile, "확인");
                 int today = (int)(DateTime.Now - new DateTime(2020, 1, 1)).TotalDays;
                 if (S.AutoUpdate && S.LastUpdateDay != today)
                 {
@@ -314,7 +315,9 @@ namespace KeyMacroPro
             left.Controls.Add(listCard, 0, 0);
 
             // --- 매크로 설정 ---
-            var setCard = new Card("선택한 매크로 설정") { Dock = DockStyle.Fill, AutoScroll = true };
+            var setCard = new Card("선택한 매크로 설정") { Dock = DockStyle.Fill };
+            // 제목이 같이 밀려 겹치지 않게, 스크롤은 안쪽 칸에서만
+            var setScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Th.Panel };
             var t = Form2();
             mName = Th.Box("", 230);
             mName.TextChanged += (s, e) => { if (loading || Sel == null) return; Sel.Name = mName.Text; Dirty(); UpdateMacroRow(Sel); };
@@ -349,7 +352,8 @@ namespace KeyMacroPro
             AddRow(t, "자동 시작", mTrig);
             trigFlow = new Flow();
             AddRow(t, "", trigFlow);
-            setCard.Controls.Add(t);
+            setScroll.Controls.Add(t);
+            setCard.Controls.Add(setScroll);
             left.Controls.Add(setCard, 0, 1);
 
             // --- 동작 목록 ---
@@ -397,7 +401,7 @@ namespace KeyMacroPro
             recBtn = new Btn("● 녹화 (" + KeyName.Base(S.RecVk) + ")", Th.Panel2); recBtn.Click += (s, e) => ToggleRecord(true);
             runBtn = new Btn("▶ 실행", Th.Good); runBtn.Click += (s, e) => { if (Sel != null) eng.Toggle(Sel); };
             at.Add(bA, bW, bE, bC, bP, bD, bU, bN, bO, recBtn, runBtn);
-            selTitle = Th.L("", Th.FS, Th.Sub); selTitle.Dock = DockStyle.Bottom; selTitle.Padding = new Padding(0, Th.P(4), 0, 0);
+            selTitle = new Label { AutoSize = false, Dock = DockStyle.Bottom, Height = Th.P(26), Font = Th.FS, ForeColor = Th.Sub, BackColor = Th.Panel, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
             actCard.Controls.Add(aGrid); actCard.Controls.Add(at); actCard.Controls.Add(selTitle);
             split.Controls.Add(actCard, 1, 0);
 
@@ -1048,8 +1052,8 @@ namespace KeyMacroPro
             AddRow(t, "", acCount);
             card.Controls.Add(t);
             var tip = Th.L("팁: 화면 버튼으로 켜면 이 창 위에서 바로 클릭돼요. 보통은 「켜고 끄는 키」를 게임·프로그램 위에서 누르세요.", Th.FS, Th.Sub);
-            tip.MaximumSize = new Size(Th.P(580), 0); tip.Dock = DockStyle.Bottom;
-            card.Controls.Add(tip);
+            tip.MaximumSize = new Size(Th.P(580), 0);
+            AddRow(t, "", tip);
             UpdateClickerUi();
         }
         string AcBtnText() { return eng.Clicker.On ? "■ 연타 끄기 (" + KeyName.Base(S.ClickVk) + ")" : "⚡ 연타 켜기 (" + KeyName.Base(S.ClickVk) + ")"; }

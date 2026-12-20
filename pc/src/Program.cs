@@ -6,8 +6,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("키 매크로 PRO")]
 [assembly: AssemblyProduct("키 매크로 PRO")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.0.1.0")]
+[assembly: AssemblyFileVersion("2.0.1.0")]
 
 namespace KeyMacroPro
 {
@@ -45,7 +45,8 @@ namespace KeyMacroPro
 
         static void Report(Exception ex)
         {
-            try { MessageBox.Show("문제가 생겼어요:\n" + (ex != null ? ex.Message : "알 수 없음"), "키 매크로 PRO", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
+            Log.Write("오류", ex);
+            try { MessageBox.Show("문제가 생겼어요:\n" + (ex != null ? ex.Message : "알 수 없음") + "\n\n자세한 기록: " + Log.FilePath, "키 매크로 PRO", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
         }
     }
 }

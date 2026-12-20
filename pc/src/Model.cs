@@ -161,9 +161,32 @@ namespace KeyMacroPro
         public string CurName = "";
         public List<TSet> Sets = new List<TSet>();    // 저장한 과녁 설정
 
+        // 프로그램 폴더에 쓸 수 있으면 거기(예전과 같음), 막혀 있으면(랜섬웨어 보호·Program Files 등) 내 문서 쪽 AppData
+        static string dir;
+        public static string LastError = "";
         public static string Dir
         {
-            get { return AppDomain.CurrentDomain.BaseDirectory; }
+            get
+            {
+                if (dir != null) return dir;
+                string exe = AppDomain.CurrentDomain.BaseDirectory;
+                string app = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KeyMacroPRO");
+                if (File.Exists(System.IO.Path.Combine(exe, "macros.json")) && CanWrite(exe)) return dir = exe;
+                if (File.Exists(System.IO.Path.Combine(app, "macros.json"))) return dir = app;
+                if (CanWrite(exe)) return dir = exe;
+                try { Directory.CreateDirectory(app); } catch { }
+                return dir = app;
+            }
+        }
+        static bool CanWrite(string d)
+        {
+            try
+            {
+                string t = System.IO.Path.Combine(d, ".kmp_write_test");
+                File.WriteAllText(t, "1"); File.Delete(t);
+                return true;
+            }
+            catch { return false; }
         }
         public static string FilePath { get { return System.IO.Path.Combine(Dir, "macros.json"); } }
         public static string ImageDir
@@ -195,20 +218,50 @@ namespace KeyMacroPro
                         foreach (var t in s.Sets) if (t.Tgts == null) t.Tgts = new List<Tgt>();
                         if (s.CurName == null) s.CurName = "";
                         foreach (var m in s.Macros) if (m.Acts == null) m.Acts = new List<Act>();
+                        foreach (var m in s.Macros)
+                        {
+                            string first = null;
+                            foreach (var a in m.Acts) if (a.Type == T.Label && !string.IsNullOrEmpty(a.Label)) { first = a.Label; break; }
+                            if (first == null) continue;
+                            foreach (var a in m.Acts)
+                            {
+                                if (a.OkDo == 1 && string.IsNullOrEmpty(a.OkLabel)) a.OkLabel = first;
+                                if (a.FailDo == 1 && string.IsNullOrEmpty(a.FailLabel)) a.FailLabel = first;
+                            }
+                        }
                         return s;
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Write("불러오기 실패 (" + path + ")", ex);
+                // 덮어쓰기 전에 망가진 파일을 따로 남겨 둠
+                try { BrokenFile = path + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"); File.Copy(path, BrokenFile, true); } catch { }
+            }
             return Sample();
         }
 
         public void Save(string path = null)
         {
             path = path ?? FilePath;
-            try { File.WriteAllText(path, Ser().Serialize(this), Encoding.UTF8); } catch { }
+            try
+            {
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, Ser().Serialize(this), Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+                LastError = "";
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                Log.Write("저장 실패 (" + path + ")", ex);
+                try { File.WriteAllText(path, Ser().Serialize(this), Encoding.UTF8); LastError = ""; } catch { }
+            }
         }
+        public bool SaveOk() { Save(); return LastError.Length == 0; }
 
+        public static string BrokenFile;
         public static string ToJson(object o) { return Ser().Serialize(o); }
         public static List<Macro> MacrosFromJson(string s)
         {
@@ -243,6 +296,30 @@ namespace KeyMacroPro
             m2.Acts.Add(new Act { Type = T.LoopEnd });
             s.Macros.Add(m2);
             return s;
+        }
+    }
+
+    // 오류 기록: 내 문서 쪽 AppData\KeyMacroPRO\error.log
+    public static class Log
+    {
+        public static string FilePath
+        {
+            get
+            {
+                string d = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KeyMacroPRO");
+                try { Directory.CreateDirectory(d); } catch { }
+                return System.IO.Path.Combine(d, "error.log");
+            }
+        }
+        public static void Write(string what, Exception ex)
+        {
+            try
+            {
+                var fi = new FileInfo(FilePath);
+                if (fi.Exists && fi.Length > 512 * 1024) fi.Delete();
+                File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  v" + typeof(Log).Assembly.GetName().Version + "  " + what + "\r\n" + (ex != null ? ex.ToString() : "") + "\r\n\r\n", Encoding.UTF8);
+            }
+            catch { }
         }
     }
 

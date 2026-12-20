@@ -344,6 +344,7 @@ namespace KeyMacroPro
                         {
                             int j;
                             if (labels.TryGetValue(a.Label ?? "", out j)) i = j;
+                            else { eng.Note("「" + M.Name + "」: 라벨 「" + (a.Label ?? "") + "」을 못 찾아서 멈췄어요."); return false; }
                         }
                         break;
                     case T.Call:
@@ -375,10 +376,23 @@ namespace KeyMacroPro
                     int act = res == 1 ? a.OkDo : a.FailDo;
                     string lb = res == 1 ? a.OkLabel : a.FailLabel;
                     if (act == 2) return false;
-                    if (act == 1) { int j; if (labels.TryGetValue(lb ?? "", out j)) i = j; }
+                    if (act == 1)
+                    {
+                        int j;
+                        // 라벨을 안 골랐으면 이 매크로의 첫 라벨로
+                        if (string.IsNullOrEmpty(lb)) lb = FirstLabel(acts);
+                        if (lb != null && labels.TryGetValue(lb, out j)) i = j;
+                        else { eng.Note("「" + M.Name + "」: 이동할 라벨 「" + (lb ?? "") + "」을 못 찾아서 멈췄어요. 동작을 다시 확인해 주세요."); return false; }
+                    }
                 }
             }
             return true;
+        }
+
+        static string FirstLabel(List<Act> acts)
+        {
+            foreach (var x in acts) if (x.Type == T.Label && !string.IsNullOrEmpty(x.Label)) return x.Label;
+            return null;
         }
 
         void Mods(Act a, bool down)
