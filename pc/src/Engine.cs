@@ -375,7 +375,12 @@ namespace KeyMacroPro
                 {
                     int act = res == 1 ? a.OkDo : a.FailDo;
                     string lb = res == 1 ? a.OkLabel : a.FailLabel;
-                    if (act == 2) return false;
+                    if (act == 2)
+                    {
+                        string what = a.Type == T.Image ? "그림" : a.Type == T.Color ? "색" : a.Type == T.Window ? "창" : "조건";
+                        eng.Note("「" + M.Name + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + " 멈췄어요 (" + (i + 1) + "번 줄 설정)");
+                        return false;
+                    }
                     if (act == 1)
                     {
                         int j;

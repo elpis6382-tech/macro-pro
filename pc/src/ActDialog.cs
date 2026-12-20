@@ -280,6 +280,9 @@ namespace KeyMacroPro
             var sw = Sw(A.ClickFound, v => A.ClickFound = v);
             var btn = Cmb(new[] { "왼쪽", "오른쪽", "가운데" }, A.Btn, v => A.Btn = v, 90);
             var dbl = Cmb(new[] { "한 번 클릭", "더블클릭" }, A.Mode == 3 ? 1 : 0, v => A.Mode = v == 1 ? 3 : 0, 110);
+            // 버튼이나 더블클릭을 고르면 「찾으면 클릭」도 같이 켜기
+            btn.SelectionChangeCommitted += (s, e) => sw.On = true;
+            dbl.SelectionChangeCommitted += (s, e) => sw.On = true;
             Row("찾으면 클릭", sw, btn, dbl);
             Row("클릭 위치 보정", Th.L("X", Th.FB), Num(A.OffX, -2000, 2000, 1, v => A.OffX = v, 110), Th.L("Y", Th.FB), Num(A.OffY, -2000, 2000, 1, v => A.OffY = v, 110));
         }
