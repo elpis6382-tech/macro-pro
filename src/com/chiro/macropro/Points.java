@@ -5,7 +5,7 @@ import java.util.List;
 
 // 과녁 실행 계산 (안드로이드 없이 테스트 가능)
 final class Points {
-    static final class Stroke { int[] xs, ys; int ms; Stroke(int[] x, int[] y, int ms) { xs = x; ys = y; this.ms = ms; } }
+    static final class Stroke { int[] xs, ys; int ms, start; Stroke(int[] x, int[] y, int ms) { xs = x; ys = y; this.ms = ms; } }
 
     // 화면 위치가 있는 동작 (동시에 묶을 수 있음)
     static boolean positional(Act a) {
@@ -54,23 +54,43 @@ final class Points {
         } else {
             l.add(new Stroke(new int[]{a.x + dx}, new int[]{a.y + dy}, ms));
         }
+        for (Stroke st : l) st.start = Math.max(0, a.start);
         return l;
     }
 
+    // 고급 매크로 동작(TAP/LONG/SWIPE)의 손가락 움직임
+    static Stroke strokeAdv(Act a) {
+        Stroke st;
+        if (T.SWIPE.equals(a.type)) { int[][] p = Runner.parsePath(a); st = new Stroke(p[0], p[1], Math.max(30, a.ms)); }
+        else st = new Stroke(new int[]{a.x}, new int[]{a.y}, T.LONG.equals(a.type) ? Math.max(100, a.ms) : 40);
+        st.start = Math.max(0, a.start);
+        return st;
+    }
+
     // 녹화한 동작 → 과녁
-    static List<Act> fromRecording(List<Act> rec) {
+    static List<Act> fromRecording(List<Act> rec) { return fromRecording(rec, 120, 300); }
+    static List<Act> fromRecording(List<Act> rec, int sideX, int sideY) {
         List<Act> out = new ArrayList<>();
         Act prev = null;
+        int sys = 0;
         for (Act r : rec) {
             if (T.DELAY.equals(r.type)) { if (prev != null) prev.wait = Math.max(1, r.ms); continue; }
             Act t = new Act();
-            t.count = 1; t.ms = 0; t.x = r.x; t.y = r.y;
+            t.count = 1; t.ms = 0; t.x = r.x; t.y = r.y; t.multi = r.multi; t.start = r.start;
             if (T.TAP.equals(r.type)) { t.type = T.TAP; t.mode = 0; }
             else if (T.LONG.equals(r.type)) { t.type = T.TAP; t.mode = 2; t.hold = Math.max(100, r.ms); }
             else if (T.SWIPE.equals(r.type)) {
                 t.type = T.SWIPE; t.x2 = r.x2; t.y2 = r.y2; t.hold = Math.max(30, r.ms);
                 int pts = r.text == null ? 0 : r.text.split(";").length;
                 if (pts > 2 && !straight(r)) { t.mode = 1; t.text = r.text; } else { t.mode = 0; t.text = ""; }
+            } else if (T.GLOBAL.equals(r.type)) {
+                int g = r.mode; // T.GLOBAL_NAMES 순서: 0 뒤로 1 홈 2 최근 3 알림창
+                if (g != 0 && g != 1 && g != 3) continue;
+                t.type = T.TAP; t.mode = g == 0 ? 3 : g == 1 ? 4 : 5; t.multi = false;
+                t.x = sideX; t.y = sideY + (sys++ % 8) * 90;
+            } else if (T.APP.equals(r.type)) {
+                t.type = T.TAP; t.mode = 6; t.pkg = r.pkg; t.text = r.text; t.multi = false;
+                t.x = sideX; t.y = sideY + (sys++ % 8) * 90;
             } else continue;
             out.add(t);
             prev = t;

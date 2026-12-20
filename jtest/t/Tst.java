@@ -17,6 +17,7 @@ public class Tst {
     public String fgPkg() { return fg; }
     public void step(Runner r, int i) { }
     public void finished(Runner r) { }
+    public boolean group(List<Act> l) { log.add("group " + l.size()); return true; }
   }
   static Act act(String t) { Act a = new Act(); a.type = t; return a; }
   static long run(FakeHost h, Macro m) {

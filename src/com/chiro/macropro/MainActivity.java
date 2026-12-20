@@ -105,6 +105,11 @@ public class MainActivity extends Activity {
 
     void handleIntent(Intent i) {
         if (i == null) return;
+        if (i.getBooleanExtra("recApp", false)) {
+            i.removeExtra("recApp");
+            h.postDelayed(this::chooseAppForRecording, 200);
+            return;
+        }
         int pa = i.getIntExtra("pickApp", -1);
         if (pa >= 0) {
             i.removeExtra("pickApp");
@@ -766,6 +771,27 @@ public class MainActivity extends Activity {
         d.getWindow().setBackgroundDrawable(Ui.roundStroke(Ui.BG, 16, Ui.LINE));
     }
 
+    // 녹화 중 「앱 실행」 끼워 넣기
+    void chooseAppForRecording() {
+        android.content.pm.PackageManager pm = getPackageManager();
+        Intent li = new Intent(Intent.ACTION_MAIN); li.addCategory(Intent.CATEGORY_LAUNCHER);
+        java.util.List<android.content.pm.ResolveInfo> list = pm.queryIntentActivities(li, 0);
+        java.util.List<String[]> apps = new java.util.ArrayList<>();
+        for (android.content.pm.ResolveInfo r : list) {
+            if (r.activityInfo.packageName.equals(getPackageName())) continue;
+            apps.add(new String[]{String.valueOf(r.loadLabel(pm)), r.activityInfo.packageName});
+        }
+        java.util.Collections.sort(apps, (p, q) -> p[0].compareTo(q[0]));
+        String[] ns = new String[apps.size()];
+        for (int k = 0; k < ns.length; k++) ns[k] = apps.get(k)[0];
+        final boolean[] picked = {false};
+        AlertDialog d = new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle("녹화에 넣을 앱")
+                .setItems(ns, (x, w) -> { picked[0] = true; moveTaskToBack(true); if (Svc.I != null) Svc.I.recAddApp(apps.get(w)[1], apps.get(w)[0]); })
+                .setNegativeButton("취소", null).create();
+        d.setOnDismissListener(x -> { if (!picked[0]) { moveTaskToBack(true); if (Svc.I != null) Svc.I.recAppCancel(); } });
+        d.show();
+    }
+
     void chooseAppFor(Act a, boolean back) {
         new ActEditor(this, new Macro(), new Act(), x -> { }).chooseApp((pkg, label) -> {
             a.pkg = pkg; a.text = label; a.mode = 6;
@@ -999,25 +1025,39 @@ public class MainActivity extends Activity {
         th.addView(tip("검정·흰색 두 가지로만 표시돼요. 시스템 따라가기는 폰의 다크 모드를 따라가요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
         box.addView(th, Ui.cardLp());
 
-        LinearLayout lay = Ui.card(this, "도구 막대 모양");
-        String[] ln = {"세로", "가로", "간단 세로", "간단 가로"};
-        LinearLayout r1 = Ui.hbox(this), r2 = Ui.hbox(this);
-        for (int i = 0; i < 4; i++) {
+        if (st.barLayout >= 2) { st.barLevel = 2; st.barLayout -= 2; Store.save(); }
+        LinearLayout lay = Ui.card(this, "도구 막대 방향");
+        String[] ln = {"세로", "가로"};
+        LinearLayout r1 = Ui.hbox(this);
+        for (int i = 0; i < 2; i++) {
             final int k = i;
-            View pv = barPreview(i, st.barLook, ln[i], st.barLayout == i);
+            View pv = barPreview(i, 0, st.barLook, ln[i], st.barLayout == i);
             pv.setOnClickListener(v -> { st.barLayout = k; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); });
-            (i < 2 ? r1 : r2).addView(pv, Ui.weight(1));
+            r1.addView(pv, Ui.weight(1));
         }
-        lay.addView(r1); lay.addView(r2);
-        lay.addView(tip("간단 모양은 ▶ ✕ 만 보여요. ▶를 길게 누르면 전체 버튼이 펼쳐지고, ≡를 누르면 다시 접혀요. 어느 버튼이든 끌면 막대가 움직여요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        lay.addView(r1);
         box.addView(lay, Ui.cardLp());
+
+        LinearLayout lv = Ui.card(this, "접기 단계");
+        lv.addView(tip("막대의 ⌄(가로는 ‹)를 누를 때마다 한 단계씩 접혀요: 전체 → 주요 기능 → 시작만. ▶를 길게 누르면 다시 전체로 펼쳐져요."));
+        LinearLayout r2 = Ui.hbox(this);
+        String[] lvn = {"전체", "주요 기능", "시작만"};
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            View pv = barPreview(st.barLayout, i, st.barLook, lvn[i], st.barLevel == i);
+            pv.setOnClickListener(v -> { st.barLevel = k; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); });
+            r2.addView(pv, Ui.weight(1));
+        }
+        lv.addView(r2);
+        lv.addView(tip("고른 단계로 막대가 열려요."), Ui.lpm(-1, -2, 0, 6, 0, 0));
+        box.addView(lv, Ui.cardLp());
 
         LinearLayout look = Ui.card(this, "도구 막대 스타일");
         LinearLayout r3 = Ui.hbox(this);
         String[] lk = {"테두리", "반투명"};
         for (int i = 0; i < 2; i++) {
             final int k = i;
-            View pv = barPreview(st.barLayout == 0 || st.barLayout == 2 ? 1 : 1, i, lk[i], st.barLook == i);
+            View pv = barPreview(st.barLayout, 1, i, lk[i], st.barLook == i);
             pv.setOnClickListener(v -> { st.barLook = k; Store.save(); if (Svc.I != null) Svc.I.restyle(); render(); });
             r3.addView(pv, Ui.weight(1));
         }
@@ -1086,14 +1126,15 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    // 막대 미리보기
-    View barPreview(int layout, int lookStyle, String label, boolean selected) {
+    // 막대 미리보기 (방향, 단계, 스타일)
+    View barPreview(int layout, int lvl, int lookStyle, String label, boolean selected) {
         LinearLayout outer = Ui.vbox(this);
         outer.setGravity(Gravity.CENTER);
         outer.setPadding(Ui.dp(6), Ui.dp(10), Ui.dp(6), Ui.dp(8));
         outer.setBackground(Ui.roundStroke(selected ? Ui.PANEL2 : Ui.BG, 12, selected ? Ui.TEXT : Ui.LINE));
-        boolean vertical = layout == 0 || layout == 2, simple = layout >= 2;
-        String[] ks = simple ? new String[]{"play", "close"} : vertical ? new String[]{"play", "plus", "swipe", "minus", "gear", "eye", "menu", "close"} : new String[]{"play", "plus", "swipe", "minus", "gear", "eye", "close"};
+        boolean vertical = layout % 2 == 0;
+        String[] ks = lvl == 2 ? new String[]{"play"} : lvl == 1 ? new String[]{"play", "plus", "eye", vertical ? "down" : "left", "close"}
+                : new String[]{"play", "plus", "swipe", "minus", "rec", "gear", "eye", vertical ? "down" : "left", "close"};
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -1101,7 +1142,8 @@ public class MainActivity extends Activity {
         if (lookStyle == 0) { g.setColor(Ui.BG); g.setStroke(Ui.dp(1.2f), Ui.TEXT); } else g.setColor(Ui.dark ? 0x55FFFFFF : 0x22000000);
         bar.setBackground(g);
         bar.setPadding(Ui.dp(2), Ui.dp(2), Ui.dp(2), Ui.dp(2));
-        int sz = Ui.dp(vertical && !simple ? 15 : 19);
+        int sz = Ui.dp(vertical && lvl == 0 ? 14 : 18);
+        if (!vertical && lvl == 0) sz = Ui.dp(13);
         for (String k : ks) {
             Svc.Ico ic = new Svc.Ico(this, k, lookStyle == 0);
             ic.setClickable(false);
@@ -1109,13 +1151,12 @@ public class MainActivity extends Activity {
         }
         FrameLayout holder = new FrameLayout(this);
         holder.addView(bar, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        outer.addView(holder, Ui.lp(-1, Ui.dp(vertical && !simple ? 130 : 60)));
+        outer.addView(holder, Ui.lp(-1, Ui.dp(vertical ? 136 : 60)));
         TextView t = Ui.text(this, (selected ? "✔ " : "") + label, 13, Ui.TEXT, true);
         t.setGravity(Gravity.CENTER);
         outer.addView(t, Ui.lpm(-1, -2, 0, 6, 0, 0));
         outer.setClickable(true);
-        LinearLayout.LayoutParams lp = Ui.weight(1);
-        outer.setLayoutParams(lp);
+        outer.setLayoutParams(Ui.weight(1));
         return outer;
     }
 
@@ -1223,7 +1264,9 @@ public class MainActivity extends Activity {
     void pageHelp(LinearLayout box) {
         String[][] sec = {
                 {"빠르게 시작하기", "1. [권한 · 앱 정보]에서 접근성 권한을 켜요 (처음 한 번).\n2. 메인의 「시작」을 누르면 도구 막대가 떠요.\n3. 쓰려는 앱으로 가서 ＋로 과녁을 만들고 끌어서 누를 곳에 놓아요.\n4. ▶를 누르면 번호 순서대로 눌러요. ■로 멈춰요."},
-                {"도구 막대", "▶ 시작 / ■ 정지\n＋ 터치 과녁 추가\n↗ 스와이프 과녁 추가 (시작 → 끝 두 개)\n－ 마지막 과녁 지우기\n💾 이름 정해서 저장 · 저장된 설정 불러오기\n⚙ 이 앱 설정 열기\n👁 과녁 숨기기 / 보이기\n≡ 간단히 접기 (▶ 길게 누르면 다시 펼침)\n✕ 닫기\n어느 버튼이든 끌면 막대가 움직여요."},
+                {"도구 막대", "▶ 시작 / ■ 정지\n◉ 과녁 추가 (길게 누르면 종류 고르기)\n손 모양 스와이프 · 곡선 · 핀치 추가\n－ 마지막 과녁 지우기\n캠코더 녹화해서 과녁 만들기\n저장 · 불러오기, 과녁 목록, 설정, 숨기기\n⌄ 한 단계 접기 (전체 → 주요 → 시작만), ▶ 길게 누르면 다시 펼침\n✕ 닫기\n어느 버튼이든 끌면 막대가 움직이고, 화면 밖으로는 안 나가요."},
+                {"녹화", "막대의 캠코더를 누르면 녹화가 시작돼요. 화면 테두리가 빨갛게 되고, 평소처럼 조작하면 기록되면서 앱에도 그대로 전달돼요. 두 손가락 이상(핀치 등)도 기록돼요.\n녹화 도구: 홈 · 뒤로 · 알림창 · 앱 실행 끼워 넣기, 표시 켜기/끄기, 되돌리기(길게: 전부 지우기), 일시정지\n끝낼 때는 「완료」를 누르면 과녁으로 바뀌어요."},
+                {"그림 자르기 (고급 매크로)", "「화면에서 자르기」를 누르면 위쪽에 「이 화면 찍기」 버튼이 떠요. 찍고 싶은 화면을 띄운 다음 누르세요. 찍힌 화면에서 모서리를 끌어 크기, 가운데를 끌어 위치를 맞추면 돼요. 끄는 동안 돋보기가 보여요."},
                 {"과녁", "끌어서 위치를 옮겨요. 길게 누르면(사용자 정의에서 한 번 누르기로 바꿀 수 있어요) 그 과녁만 동작 종류(터치·두 번·길게·뒤로·홈·알림창), 누르는 시간, 대기, 랜덤, 반복 횟수를 따로 정하거나 지우고 순서를 바꿀 수 있어요. 점선 동그라미는 스와이프 끝, 네모는 뒤로·홈·알림창이에요."},
                 {"실행 중", "▶를 누르면 막대가 실행 표시줄로 바뀌어요. ⏸ 일시정지 · ■ 정지, 몇 번째 과녁인지, 몇 바퀴째인지, 경과 시간이 보여요. 전화가 오면 자동으로 멈춰요."},
                 {"새 과녁 종류", "＋를 길게 누르면 종류를 골라요: 터치 · 두 번 · 길게 · 스와이프 · 곡선 그리기 · 핀치 확대/축소 · 뒤로 · 홈 · 알림창 · 앱 실행.\n곡선: 손가락으로 길을 그리면 그대로 따라가요.\n동시 동작: 과녁 설정에서 「앞 과녁과 동시에」를 켜면 여러 손가락으로 한 번에 눌러요.\n● 녹화: 막대의 ●를 누르고 평소처럼 하면, 끝낼 때 과녁으로 바뀌어요."},

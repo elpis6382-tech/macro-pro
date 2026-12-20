@@ -21,6 +21,7 @@ interface Host {
     String fgPkg();
     void step(Runner r, int idx);
     void finished(Runner r);
+    boolean group(List<Act> acts);
 }
 
 final class Runner implements Runnable {
@@ -95,6 +96,16 @@ final class Runner implements Runnable {
             now = (i + 1) + ". " + T.name(a.type);
             if (depth == 0) h.step(this, i);
 
+            // 여러 손가락 동시 동작 (녹화로 생김)
+            if ((T.TAP.equals(a.type) || T.LONG.equals(a.type) || T.SWIPE.equals(a.type)) && i + 1 < acts.size() && acts.get(i + 1).multi) {
+                int j = i;
+                while (j + 1 < acts.size() && acts.get(j + 1).multi && !acts.get(j + 1).off) {
+                    String t2 = acts.get(j + 1).type;
+                    if (!(T.TAP.equals(t2) || T.LONG.equals(t2) || T.SWIPE.equals(t2))) break;
+                    j++;
+                }
+                if (j > i) { h.group(new java.util.ArrayList<>(acts.subList(i, j + 1))); i = j; continue; }
+            }
             int res = -1;
             switch (a.type) {
                 case T.TAP: {

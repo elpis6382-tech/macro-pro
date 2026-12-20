@@ -69,6 +69,7 @@ class Act {
     public int jitter = 0;
     public int hold = 0, wait = 0;
     public boolean multi = false;
+    public int start = 0;   // 동시 동작에서 늦게 시작 (ms)
     public boolean off = false;
 
     Act copy() { return (Act) Store.fromJson(new Act(), Store.toJson(this)); }
@@ -107,7 +108,8 @@ class Settings {
     public int stopMode = 0, stopSec = 600, loopDelay = 0, startDelay = 0, startAt = 1, holdRand = 0;
     public int targetAlpha = 100, barAlpha = 100;
     public boolean snapEdge = false, tapToEdit = false, stopOnCall = true;
-    public String barItems = "add,swipe,curve,minus,rec,save,list,gear,eye,menu";
+    public String barItems = "add,swipe,curve,minus,rec,save,list,gear,eye";
+    public int barLevel = 0;
     public boolean showTimer = true, extraStart = false;
     public int extraX = -1, extraY = -1;
     public int lastUpdateCheck = 0;
