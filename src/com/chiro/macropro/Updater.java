@@ -29,6 +29,8 @@ import java.net.URL;
 final class Updater {
     static final String REPO = "elpis6382-tech/macro-pro";
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    // 저장소 안의 update/latest.json (릴리스 없이도 업데이트)
+    static final String RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
     static final String ACTION_INSTALL = "com.chiro.macropro.INSTALL";
     static volatile boolean busy;
 
@@ -56,6 +58,23 @@ final class Updater {
         new Thread(() -> {
             String tag = null, notes = "", url = null; int code = 0; long size = 0;
             try {
+                HttpURLConnection m = (HttpURLConnection) new URL(RAW + "update/latest.json?t=" + System.currentTimeMillis()).openConnection();
+                m.setRequestProperty("User-Agent", "MacroPRO");
+                m.setUseCaches(false);
+                m.setConnectTimeout(10000); m.setReadTimeout(15000);
+                if (m.getResponseCode() == 200) {
+                    JSONObject j = new JSONObject(readAll(m.getInputStream()));
+                    tag = j.optString("version", "");
+                    notes = j.optString("notes", "");
+                    String apk = j.optString("apk", "");
+                    if (!apk.isEmpty()) url = apk.startsWith("http") ? apk : RAW + apk;
+                    size = j.optLong("size");
+                    code = 200;
+                }
+                m.disconnect();
+            } catch (Exception e) { code = -1; }
+            if (url == null) try {
+                tag = null; notes = "";
                 HttpURLConnection c = (HttpURLConnection) new URL(API).openConnection();
                 c.setRequestProperty("Accept", "application/vnd.github+json");
                 c.setRequestProperty("User-Agent", "MacroPRO");
