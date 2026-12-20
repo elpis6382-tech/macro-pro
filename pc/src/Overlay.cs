@@ -134,6 +134,7 @@ namespace KeyMacroPro
         public int Cur = -1;
         public List<Tgt> Marks = new List<Tgt>();
         public bool ShowMarks = true, Paused;
+        public bool Dim;   // 프로그램 창을 쓰는 동안은 흐리게
         public event Action<int> EditTarget;
         public event Action<int, Point> MenuTarget;
         public event Action Moved;
@@ -198,6 +199,7 @@ namespace KeyMacroPro
         {
             int r = (int)(R * scale);
             int alpha = t.Off ? 110 : 255;
+            if (Dim && Mode == 0) alpha = alpha * 45 / 100;
             Color fg = A(Th.Text, alpha), halo = A(Th.Bg, Math.Min(alpha, 210));
             if (t.Kind == 1)
             {
@@ -217,7 +219,7 @@ namespace KeyMacroPro
             Circle(g, t.X, t.Y, r, fg, halo, active);
             // 가운데 표시와 번호
             string n = (i + 1).ToString();
-            using (var f = new Font("Segoe UI", Math.Max(7f, r * 0.62f), FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var f = new Font("Segoe UI", Math.Max(9f, r * 0.82f), FontStyle.Bold, GraphicsUnit.Pixel))
             using (var gp = new GraphicsPath())
             {
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -242,9 +244,9 @@ namespace KeyMacroPro
         static void Circle(Graphics g, int x, int y, int r, Color fg, Color halo, bool filled)
         {
             var rc = new Rectangle(x - r, y - r, r * 2, r * 2);
-            using (var b = new SolidBrush(filled ? fg : A(halo, Math.Min((int)halo.A, 120)))) g.FillEllipse(b, rc);
-            using (var p = new Pen(halo, Th.P(4))) g.DrawEllipse(p, rc);
-            using (var p = new Pen(fg, Th.P(2))) g.DrawEllipse(p, rc);
+            using (var b = new SolidBrush(filled ? fg : A(halo, Math.Min((int)halo.A, 165)))) g.FillEllipse(b, rc);
+            using (var p = new Pen(halo, Th.P(5))) g.DrawEllipse(p, rc);
+            using (var p = new Pen(fg, Th.P(2) * 1.25f)) g.DrawEllipse(p, rc);
             if (!filled)
                 using (var p = new Pen(fg, 1.4f))
                 {
@@ -259,7 +261,7 @@ namespace KeyMacroPro
             foreach (var sc in Screen.AllScreens)
                 using (var p = new Pen(Th.Rec, Th.P(4))) g.DrawRectangle(p, sc.Bounds.X + Th.P(2), sc.Bounds.Y + Th.P(2), sc.Bounds.Width - Th.P(4), sc.Bounds.Height - Th.P(4));
             if (ShowMarks)
-                for (int i = 0; i < Marks.Count; i++) DrawTarget(g, Marks[i], i, false, 0.75f);
+                for (int i = 0; i < Marks.Count; i++) DrawTarget(g, Marks[i], i, false, 1f);
             var pr = Screen.PrimaryScreen.Bounds;
             string msg = Paused ? "⏸ 일시정지 중  ·  다시 누르면 이어서 녹화" : "● 녹화 중  ·  평소처럼 클릭·드래그하세요";
             using (var f = new Font("Malgun Gothic", Th.P(13), FontStyle.Bold, GraphicsUnit.Pixel))
@@ -489,7 +491,7 @@ namespace KeyMacroPro
             if (longFired || i < 0 || i != IndexAt(e.Location)) return;
             var h = Tap; if (h != null) h(Items()[i]);
         }
-        protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; lastTip = ""; tip.Hide(this); Invalidate(); base.OnMouseLeave(e); }
     }
 
     // ===================== 녹화 중 작은 창 (완료 · 되돌리기 · 일시정지 · 표시 · 취소) =====================
@@ -609,6 +611,10 @@ namespace KeyMacroPro
             eng.Targets.RunChanged += on => main.Later(() => OnRun(on));
             tick.Tick += (s2, e2) =>
             {
+                // 이 프로그램의 창(설정창 포함)을 쓰는 동안은 과녁을 흐리게
+                var af = Form.ActiveForm;
+                bool dim = af != null && !(af is BarForm) && !(af is RecPanel) && !(af is TargetOverlay) && !(af is CaptureForm);
+                if (dim != Ov.Dim) { Ov.Dim = dim; if (Ov.Visible && !Recording) Ov.Render(); }
                 if (eng.Targets.On && !Hidden && eng.Targets.Cur != shownCur) { shownCur = eng.Targets.Cur; Ov.Cur = shownCur; Ov.Render(); }
             };
             tick.Start();
@@ -892,6 +898,7 @@ namespace KeyMacroPro
         {
             var list = Tgts.FromPresses(presses);
             presses.Clear();
+            if (!S.TRecWait) foreach (var t in list) t.Wait = 0;
             if (list.Count == 0) { EndRecUi(); eng.Note("기록된 동작이 없어서 그대로 뒀어요"); return; }
             // 녹화 전 과녁은 「녹화 전 과녁」으로 따로 남겨 둠
             if (st.Cur.Count > 0)

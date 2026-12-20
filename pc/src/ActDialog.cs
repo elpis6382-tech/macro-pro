@@ -95,6 +95,7 @@ namespace KeyMacroPro
             typeBox = Th.Combo(names.ToArray(), Math.Max(0, typeOrder.IndexOf(A.Type)), 230);
             typeBox.MaxDropDownItems = 24;
             var tf = new Flow().Add(tl, typeBox);
+            tf.Location = new Point(Th.P(14), Th.P(10));
             top.Controls.Add(tf);
 
             body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Th.Bg, Padding = new Padding(Th.P(14), Th.P(10), Th.P(14), Th.P(10)) };

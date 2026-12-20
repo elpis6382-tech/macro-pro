@@ -14,24 +14,38 @@ namespace KeyMacroPro
         IntPtr kh, mh;
         readonly Native.HookProc kp, mp;
         public Action<int, bool, int> Key;              // vk, 눌림, 시간
-        public Action<int, int, int, int, int> Mouse;    // msg, x, y, data, 시간
+        public Action<int, int, int, int, int> Mouse;
+        public Action<int, int, int, int> MouseInjected;   // 원격 조종 프로그램 등으로 들어온 입력    // msg, x, y, data, 시간
 
         public Hooks()
         {
             kp = KeyProc; mp = MouseProc;
         }
 
+        // 감시는 따로 둔 스레드에서: 화면(UI)이 잠깐 바빠도 마우스·키보드가 느려지지 않게
+        System.Threading.Thread th;
         public bool Install()
         {
             if (!Native.IsWindows) return false;
-            try
+            bool ok = false;
+            var ready = new System.Threading.ManualResetEvent(false);
+            th = new System.Threading.Thread(() =>
             {
-                IntPtr mod = Native.GetModuleHandle(Process.GetCurrentProcess().MainModule.ModuleName);
-                kh = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, kp, mod, 0);
-                mh = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mp, mod, 0);
-                return kh != IntPtr.Zero;
-            }
-            catch { return false; }
+                try
+                {
+                    IntPtr mod = Native.GetModuleHandle(Process.GetCurrentProcess().MainModule.ModuleName);
+                    kh = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, kp, mod, 0);
+                    mh = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mp, mod, 0);
+                    ok = kh != IntPtr.Zero;
+                }
+                catch { ok = false; }
+                ready.Set();
+                if (ok) Application.Run();
+            }) { IsBackground = true, Priority = System.Threading.ThreadPriority.Highest, Name = "hooks" };
+            th.SetApartmentState(System.Threading.ApartmentState.STA);
+            th.Start();
+            ready.WaitOne(5000);
+            return ok;
         }
 
         IntPtr KeyProc(int n, IntPtr w, IntPtr l)
@@ -65,8 +79,8 @@ namespace KeyMacroPro
                 try
                 {
                     var m = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(Native.MSLLHOOKSTRUCT));
-                    if ((m.flags & Native.LLMHF_INJECTED) == 0 && Mouse != null)
-                        Mouse((int)w, m.pt.X, m.pt.Y, m.mouseData, m.time);
+                    if ((m.flags & Native.LLMHF_INJECTED) == 0) { if (Mouse != null) Mouse((int)w, m.pt.X, m.pt.Y, m.mouseData, m.time); }
+                    else if (MouseInjected != null) MouseInjected((int)w, m.pt.X, m.pt.Y, m.time);
                 }
                 catch { }
             }
@@ -281,14 +295,14 @@ namespace KeyMacroPro
 
         void DrawBar(Graphics g)
         {
-            var pr = Screen.PrimaryScreen.Bounds;
+            var pr = Screen.PrimaryScreen.WorkingArea;
             int bw = Th.P(96), bh = Th.P(36), gap = Th.P(8);
             string tip = sel.IsEmpty ? hint : "모서리를 끌면 크기, 가운데를 끌면 위치 · 방향키로 1칸씩 (Shift: 크기)";
             var tsz = TextRenderer.MeasureText(tip, Th.FB);
             int w = Math.Max(tsz.Width + Th.P(32), bw * 3 + gap * 4);
             int h = tsz.Height + bh + Th.P(30);
             int x = pr.X - vs.X + (pr.Width - w) / 2;
-            int y = pr.Y - vs.Y + pr.Height - h - Th.P(40);
+            int y = pr.Y - vs.Y + pr.Height - h - Th.P(24);
             // 고른 영역과 겹치면 위로
             if (!sel.IsEmpty && new Rectangle(x, y, w, h).IntersectsWith(sel)) y = pr.Y - vs.Y + Th.P(30);
             barRect = new Rectangle(x, y, w, h);

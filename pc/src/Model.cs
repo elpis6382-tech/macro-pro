@@ -149,6 +149,7 @@ namespace KeyMacroPro
         public int TStopMode = 0, TRepeat = 10, TSec = 60;   // 0 끌 때까지 1 횟수 2 시간
         public int TLoopDelay = 0, TStartDelay = 0;
         public bool TReturnMouse = false;
+        public bool TRecWait = true;            // 녹화할 때 쉰 시간을 그대로 대기로
         public bool AutoUpdate = true;
         public int LastUpdateDay = 0;
     }

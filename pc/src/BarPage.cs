@@ -60,7 +60,7 @@ namespace KeyMacroPro
             c1.Controls.Add(t1);
 
             // --- 지금 과녁 ---
-            var c2 = mk("지금 과녁", 470, 370);
+            var c2 = mk("지금 과녁", 470, 410);
             tGrid = new DataGridView { Dock = DockStyle.Fill };
             Th.StyleGrid(tGrid);
             tGrid.MultiSelect = false;
@@ -81,7 +81,7 @@ namespace KeyMacroPro
             c2.Controls.Add(tGrid); c2.Controls.Add(tb);
 
             // --- 실행 ---
-            var c3 = mk("실행 방법", 470, 370);
+            var c3 = mk("실행 방법", 470, 410);
             var t3 = Form2();
             var iv = new NumBox(S.TInterval, 1, 3600000, 10, 130); iv.Changed += (s, e) => { S.TInterval = iv.Value; f.MarkDirty(); };
             Row(t3, "기본 간격", iv, Th.L("ms (과녁 사이)", Th.FS, Th.Sub));
@@ -104,6 +104,8 @@ namespace KeyMacroPro
             Row(t3, "시작 전 대기", sd, Th.L("ms", Th.FS, Th.Sub));
             var rm = new Switch(S.TReturnMouse); rm.Changed += (s, e) => { S.TReturnMouse = rm.On; f.MarkDirty(); };
             Row(t3, "끝나면 마우스", rm, Th.L("원래 자리로", Th.FS, Th.Sub));
+            var rw = new Switch(S.TRecWait); rw.Changed += (s, e) => { S.TRecWait = rw.On; f.MarkDirty(); };
+            Row(t3, "녹화한 간격", rw, Th.L("켜면 녹화 때 쉰 시간 그대로, 끄면 기본 간격", Th.FS, Th.Sub));
             c3.Controls.Add(t3);
 
             // --- 막대 모양 ---

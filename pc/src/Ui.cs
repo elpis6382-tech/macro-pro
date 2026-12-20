@@ -137,11 +137,53 @@ namespace KeyMacroPro
 
         public static ComboBox Combo(string[] items, int sel, int w = 160)
         {
-            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = P(w), FlatStyle = FlatStyle.Flat, BackColor = Panel2, ForeColor = Text, Font = F, Margin = new Padding(P(2), P(3), P(6), P(3)) };
+            var c = new DarkCombo { Width = P(w), Margin = new Padding(P(2), P(3), P(6), P(3)) };
             c.Items.AddRange(items);
             if (sel >= 0 && sel < items.Length) c.SelectedIndex = sel;
             return c;
         }
+    }
+
+    // 어두운·밝은 테마에 맞춘 고르기 칸 (윈도우 기본 회색 화살표 대신 직접 그림)
+    class DarkCombo : ComboBox
+    {
+        public DarkCombo()
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            FlatStyle = FlatStyle.Flat;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            BackColor = Th.Panel2; ForeColor = Th.Text; Font = Th.F;
+            ItemHeight = Math.Max(Th.P(22), Font.Height + Th.P(6));
+            Cursor = Cursors.Hand;
+        }
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+            bool sel = (e.State & DrawItemState.Selected) != 0 && !edit;
+            using (var b = new SolidBrush(sel ? Th.AccentDim : Th.Panel2)) e.Graphics.FillRectangle(b, e.Bounds);
+            var r = new Rectangle(e.Bounds.X + Th.P(6), e.Bounds.Y, e.Bounds.Width - Th.P(8), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, Convert.ToString(Items[e.Index]), Font, r, Th.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0xF || !IsHandleCreated) return;   // WM_PAINT 뒤에 테두리·화살표 덧그리기
+            using (var g = Graphics.FromHwnd(Handle))
+            {
+                int w = Th.P(20);
+                var ar = new Rectangle(Width - w - 1, 1, w, Height - 2);
+                using (var b = new SolidBrush(Th.Panel2)) g.FillRectangle(b, ar);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float cx = ar.X + ar.Width / 2f, cy = ar.Y + ar.Height / 2f, s = Th.P(4);
+                using (var p = new Pen(Enabled ? Th.Text : Th.Sub, Math.Max(1.5f, Th.Scale * 1.6f)))
+                { p.StartCap = p.EndCap = LineCap.Round; g.DrawLines(p, new[] { new PointF(cx - s, cy - s / 2), new PointF(cx, cy + s / 2), new PointF(cx + s, cy - s / 2) }); }
+                g.SmoothingMode = SmoothingMode.None;
+                using (var p = new Pen(Focused ? Th.Text : Th.Line)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+            }
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
     }
 
     class Btn : Button

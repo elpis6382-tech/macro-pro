@@ -149,7 +149,7 @@ namespace KeyMacroPro
             if (t.Kind == 1)
             {
                 int x2 = J(t.X2, s), y2 = J(t.Y2, s);
-                Input.MoveTo(x, y); Thread.Sleep(15);
+                Input.MoveTo(x, y); Thread.Sleep(25);
                 Input.Button(t.Btn, true);
                 int ms = Math.Max(30, t.Ms), steps = Math.Max(8, ms / 10);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -166,7 +166,7 @@ namespace KeyMacroPro
                 Input.Button(t.Btn, false);
                 return;
             }
-            Input.MoveTo(x, y); Thread.Sleep(8);
+            Input.MoveTo(x, y); Thread.Sleep(25);   // 프로그램이 새 위치를 알아차릴 틈
             if (t.Mode == 2)
             {
                 Input.Button(t.Btn, true);

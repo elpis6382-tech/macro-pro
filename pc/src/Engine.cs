@@ -58,7 +58,21 @@ namespace KeyMacroPro
             catch { }
         }
 
-        public static void MoveTo(int x, int y) { try { Native.SetCursorPos(x, y); } catch { } }
+        // 진짜 마우스 이동처럼 보내기 (게임처럼 마우스 움직임을 직접 읽는 프로그램도 위치를 알아차리게) + 정확한 자리로 맞추기
+        public static void MoveTo(int x, int y)
+        {
+            try
+            {
+                var vs = SystemInformation.VirtualScreen;
+                var inp = new Native.INPUT { type = Native.INPUT_MOUSE };
+                inp.u.mi.dx = (int)Math.Round((x - vs.Left) * 65535.0 / Math.Max(1, vs.Width - 1));
+                inp.u.mi.dy = (int)Math.Round((y - vs.Top) * 65535.0 / Math.Max(1, vs.Height - 1));
+                inp.u.mi.dwFlags = Native.MOUSEEVENTF_MOVE | 0x8000 /*ABSOLUTE*/ | 0x4000 /*VIRTUALDESK*/;
+                Native.SendInput(1, new[] { inp }, Size);
+            }
+            catch { }
+            try { Native.SetCursorPos(x, y); } catch { }
+        }
 
         public static void Button(int btn, bool down)
         {
@@ -465,7 +479,7 @@ namespace KeyMacroPro
 
         bool DoClick(Act a)
         {
-            if (a.X >= 0 && a.Y >= 0) { Input.MoveTo(a.X, a.Y); if (!Wait(15)) return false; }
+            if (a.X >= 0 && a.Y >= 0) { Input.MoveTo(a.X, a.Y); if (!Wait(25)) return false; }
             int n = Math.Max(1, a.Count);
             for (int k = 0; k < n; k++)
             {
@@ -778,6 +792,7 @@ namespace KeyMacroPro
         public bool IsRunning(Macro m) { lock (run) { Runner r; return run.TryGetValue(m, out r) && r.Alive; } }
         public Runner RunnerOf(Macro m) { lock (run) { Runner r; return run.TryGetValue(m, out r) ? r : null; } }
         public List<Runner> Running() { lock (run) return new List<Runner>(run.Values); }
+        public bool AnyRunning { get { lock (run) { foreach (var r in run.Values) if (r.Alive) return true; } return Clicker.On || Targets.On; } }
 
         public void Start(Macro m)
         {

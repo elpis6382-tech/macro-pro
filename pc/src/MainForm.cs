@@ -90,8 +90,20 @@ namespace KeyMacroPro
             eng.OnNote += s => { try { BeginInvoke((Action)(() => Note(s, true))); } catch { } };
             eng.OnStep += (m, i) => { stepMacro = m; stepIdx = i; };
 
-            hooks.Key = OnKey;
-            hooks.Mouse = OnMouse;
+            // 감시 스레드에서 불림 → 할 일만 골라 화면 스레드로 넘김 (감시 스레드는 바로 돌려보냄)
+            hooks.Key = (vk, down, time) => Later(() => OnKey(vk, down, time));
+            hooks.Mouse = (msg, x, y, data, time) =>
+            {
+                bool rec = eng.Rec.On || (fl != null && fl.Recording);
+                if (msg == 0x200 && !rec) return;   // 그냥 움직임은 녹화 중일 때만
+                Later(() => OnMouse(msg, x, y, data, time));
+            };
+            // 과녁 녹화는 원격 조종(AnyDesk 등)으로 누른 것도 기록 — 녹화 중엔 이 프로그램이 직접 누르는 일이 없음
+            hooks.MouseInjected = (msg, x, y, time) =>
+            {
+                if (msg == 0x200 || fl == null || !fl.Recording || eng.AnyRunning) return;
+                Later(() => { if (fl.Recording) fl.RecMouse(msg, x, y, time); });
+            };
 
             ui.Interval = 120; ui.Tick += (s, e) => Tick(); ui.Start();
             saveT.Interval = 700; saveT.Tick += (s, e) => { saveT.Stop(); st.Save(); if (Store.LastError.Length > 0) Note("저장 실패: " + Store.LastError, true); };
@@ -122,6 +134,7 @@ namespace KeyMacroPro
                 }
             };
         }
+
 
         // ---- 다른 창에서 쓰는 것들 ----
         public void MarkDirty() { Dirty(); }
@@ -426,7 +439,16 @@ namespace KeyMacroPro
 
         ContextMenuStrip DarkMenu()
         {
-            return new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), BackColor = Th.Panel, ForeColor = Th.Text, Font = Th.F, ShowImageMargin = false };
+            var m = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), BackColor = Th.Panel, ForeColor = Th.Text, Font = Th.F, ShowImageMargin = false };
+            // 모든 메뉴 맨 아래에 「취소」
+            m.Opening += (s, e) =>
+            {
+                var last = m.Items.Count > 0 ? m.Items[m.Items.Count - 1] : null;
+                if (last != null && last.Text == "취소") return;
+                m.Items.Add(new ToolStripSeparator());
+                m.Items.Add("취소", null, (a, b) => m.Close());
+            };
+            return m;
         }
 
         ContextMenuStrip AddMenu()
