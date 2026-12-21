@@ -383,7 +383,7 @@ namespace KeyMacroPro
                 Busy = false;
                 if (Floating.I != null) Floating.I.RestoreTemp();
                 if (main != null) main.WindowState = ms;
-                if (hideMe != null) { hideMe.Opacity = op; hideMe.Activate(); }
+                if (hideMe != null && !hideMe.IsDisposed) { hideMe.Opacity = op; hideMe.Activate(); }
             }
             return false;
         }

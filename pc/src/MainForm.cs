@@ -922,7 +922,8 @@ namespace KeyMacroPro
         {
             pickCb = cb; pickDlg = dlg;
             pickState = WindowState;
-            if (dlg != null) dlg.Opacity = 0;
+            // 숨긴 설정창이 Esc·Enter를 받아 혼자 닫히지 않게 잠깐 막아 둠
+            if (dlg != null && !dlg.IsDisposed) { dlg.Enabled = false; dlg.Opacity = 0; }
             WindowState = FormWindowState.Minimized;
             hud.Show("🎯 원하는 곳에 마우스를 올리고 " + KeyName.Base(S.PickVk) + "  (취소 Esc)", Th.Info);
         }
@@ -935,8 +936,9 @@ namespace KeyMacroPro
             hud.Hide();
             Show();
             WindowState = pickState == FormWindowState.Minimized ? FormWindowState.Normal : pickState;
-            if (dlg != null) { dlg.Opacity = 1; dlg.Activate(); } else Activate();
-            if (ok && cb != null) cb(p, c);
+            bool alive = dlg != null && !dlg.IsDisposed;
+            if (alive) { dlg.Enabled = true; dlg.Opacity = 1; dlg.Activate(); } else Activate();
+            if (ok && cb != null && (dlg == null || alive)) { try { cb(p, c); } catch (ObjectDisposedException) { } }
         }
 
         // ===================== 상태 갱신 =====================
