@@ -38,6 +38,8 @@ final class Dbg {
                 if ("set".equals(op)) { final int ix = i.getIntExtra("idx", 0), ln = i.getIntExtra("line", -1), v = i.getIntExtra("val", 0); final String fld = i.getStringExtra("f"); svc.main.post(() -> { Act a = Store.macros.get(ix).acts.get(ln - 1);
                     if ("failDo".equals(fld)) a.failDo = v; else if ("timeout".equals(fld)) a.timeout = v; else if ("okDo".equals(fld)) a.okDo = v; else if ("thr".equals(fld)) a.thr = v;
                     Log.i("MPDBG", "set " + ln + " " + fld + "=" + v); Store.save(); }); return; }
+                if ("rec".equals(op)) { svc.main.post(svc::startRecordTargets); return; }
+                if ("recstop".equals(op)) { svc.main.post(() -> { try { svc.cancelRecord(); } catch (Throwable t) { Log.e("MPDBG", "recstop", t); } }); return; }
                 if ("rm".equals(op) && img != null && img.startsWith("img_")) { boolean ok = new File(Store.imageDir(), img).delete(); Log.i("MPDBG", "rm " + img + " " + ok); return; }
                 if ("crop".equals(op)) { svc.main.post(() -> svc.crop(true, (pp, rr) -> Log.i("MPDBG", "crop done " + pp + " " + rr))); return; }
                 if ("closebar".equals(op)) { svc.main.post(() -> { if (svc.panel != null) svc.closeBar(); }); return; }

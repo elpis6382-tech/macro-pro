@@ -341,7 +341,8 @@ public class Svc extends AccessibilityService implements Host {
     }
 
     WindowManager.LayoutParams fullLp(boolean touch) {
-        WindowManager.LayoutParams lp = overlayLp(SW, SH, touch);
+        // 화면 크기를 숫자로 박으면 세로에서 시작해 가로로 돌렸을 때 반만 덮어서 빨간 테두리에 세로줄이 생김 → 늘 화면 가득
+        WindowManager.LayoutParams lp = overlayLp(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, touch);
         lp.x = 0; lp.y = 0;
         return lp;
     }
