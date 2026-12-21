@@ -585,18 +585,19 @@ namespace KeyMacroPro
         public Settings S;
         public event Action Stop, Pause;
         int down = -1, hover = -1; Point downAt, orgLoc; bool dragging;
+        static readonly Font SmallB = new Font("Malgun Gothic", 8f, FontStyle.Bold);
 
         public RunCard()
         {
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; TopMost = true; DoubleBuffered = true;
-            Size = new Size(Th.P(322), Th.P(64));
+            Size = new Size(Th.P(178), Th.P(42));
         }
         protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000 | 0x8; return cp; } }
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override void WndProc(ref Message m) { if (m.Msg == 0x21) { m.Result = (IntPtr)3; return; } base.WndProc(ref m); }
 
-        Rectangle StopR { get { return new Rectangle(Th.P(4), Th.P(4), Th.P(54), Height - Th.P(8)); } }
-        Rectangle PauseR { get { return new Rectangle(Th.P(64), Th.P(4), Th.P(54), Height - Th.P(8)); } }
+        Rectangle StopR { get { return new Rectangle(Th.P(3), Th.P(3), Th.P(32), Height - Th.P(6)); } }
+        Rectangle PauseR { get { return new Rectangle(Th.P(38), Th.P(3), Th.P(32), Height - Th.P(6)); } }
         int At(Point p) { return StopR.Contains(p) ? 0 : PauseR.Contains(p) ? 1 : -1; }
 
         public void PlaceAt(Rectangle near)
@@ -618,31 +619,31 @@ namespace KeyMacroPro
             {
                 var rc = i == 0 ? StopR : PauseR;
                 if (i == down || i == hover)
-                    using (var b = new SolidBrush(Th.Mix(Th.Bg, Th.Text, i == down ? 0.22 : 0.1))) using (var gp = Th.Round(rc, Th.P(8))) g.FillPath(b, gp);
-                int isz = Th.P(30);
+                    using (var b = new SolidBrush(Th.Mix(Th.Bg, Th.Text, i == down ? 0.22 : 0.1))) using (var gp = Th.Round(rc, Th.P(5))) g.FillPath(b, gp);
+                int isz = Th.P(18);
                 g.DrawImage(Ico.Get(i == 0 ? "stop" : (paused ? "play" : "pause"), Th.Text, isz), rc.X + (rc.Width - isz) / 2, rc.Y + (rc.Height - isz) / 2);
             }
             using (var p = new Pen(Th.Line, 1))
             {
-                g.DrawLine(p, Th.P(61), Th.P(14), Th.P(61), Height - Th.P(14));
-                g.DrawLine(p, Th.P(121), Th.P(14), Th.P(121), Height - Th.P(14));
+                g.DrawLine(p, Th.P(36), Th.P(10), Th.P(36), Height - Th.P(10));
+                g.DrawLine(p, Th.P(73), Th.P(10), Th.P(73), Height - Th.P(10));
             }
-            int x0 = Th.P(130);
+            int x0 = Th.P(80);
             string loop = r == null ? "0" : (r.Loops + 1) + (S.TStopMode == 1 ? "/" + S.TRepeat : "");
             string step = r == null ? "0 / 0" : Math.Max(0, r.Cur + 1) + " / " + r.Total;
-            int isz2 = Th.P(16), ty = Th.P(8);
-            g.DrawImage(Ico.Get("repeat", Th.Text, isz2), x0, ty + Th.P(1));
-            var f = Th.FB;
-            var lsz = TextRenderer.MeasureText(loop, f);
-            TextRenderer.DrawText(g, loop, f, new Point(x0 + isz2 + Th.P(3), ty), Th.Text);
-            int x1 = x0 + isz2 + Th.P(3) + lsz.Width + Th.P(6);
-            using (var p = new Pen(Th.Line, 1)) g.DrawLine(p, x1, ty + Th.P(2), x1, ty + Th.P(16));
-            g.DrawImage(Ico.Get("route", Th.Text, isz2), x1 + Th.P(6), ty + Th.P(1));
-            TextRenderer.DrawText(g, step, f, new Point(x1 + Th.P(6) + isz2 + Th.P(3), ty), Th.Text);
+            int isz2 = Th.P(11), ty = Th.P(4);
+            g.DrawImage(Ico.Get("repeat", Th.Text, isz2), x0, ty + Th.P(2));
+            var f = SmallB;
+            var lsz = TextRenderer.MeasureText(loop, f, Size.Empty, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, loop, f, new Point(x0 + isz2 + Th.P(2), ty), Th.Text, TextFormatFlags.NoPadding);
+            int x1 = x0 + isz2 + Th.P(2) + lsz.Width + Th.P(5);
+            using (var p = new Pen(Th.Line, 1)) g.DrawLine(p, x1, ty + Th.P(2), x1, ty + Th.P(13));
+            g.DrawImage(Ico.Get("route", Th.Text, isz2), x1 + Th.P(5), ty + Th.P(2));
+            TextRenderer.DrawText(g, step, f, new Point(x1 + Th.P(5) + isz2 + Th.P(2), ty), Th.Text, TextFormatFlags.NoPadding);
             var el = r == null ? TimeSpan.Zero : r.Elapsed;
-            string tm = ((int)el.TotalHours).ToString("00") + " : " + el.Minutes.ToString("00") + " : " + el.Seconds.ToString("00");
-            using (var big = new Font("Consolas", Th.P(20), FontStyle.Bold, GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g, tm, big, new Point(x0 - Th.P(2), Th.P(28)), paused ? Th.Sub : Th.Text);
+            string tm = ((int)el.TotalHours).ToString("00") + ":" + el.Minutes.ToString("00") + ":" + el.Seconds.ToString("00");
+            using (var big = new Font("Consolas", Th.P(15), FontStyle.Bold, GraphicsUnit.Pixel))
+                TextRenderer.DrawText(g, tm, big, new Point(x0 - Th.P(1), Th.P(19)), paused ? Th.Sub : Th.Text, TextFormatFlags.NoPadding);
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {
