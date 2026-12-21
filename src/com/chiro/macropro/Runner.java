@@ -34,8 +34,18 @@ final class Runner implements Runnable {
     private final Random rnd = new Random();
     private Thread th;
     private int steps;
+    // 실행 기록
+    private int resKind = -1, finds, misses;
+    private String resDetail = "", resShot = "";
+    private final HashMap<Act, Integer> okCnt = new HashMap<>(), failCnt = new HashMap<>();
 
     Runner(Host h, Macro m) { this.h = h; this.m = m; }
+
+    private void end(int kind, String detail, boolean shot) {
+        if (resKind >= 0) return;
+        resKind = kind; resDetail = detail == null ? "" : detail;
+        if (shot && Store.s.logRuns) resShot = RunLog.shot(h.shot());
+    }
 
     void start() { alive = true; th = new Thread(this, "macro"); th.start(); }
     void stop() { stopL.countDown(); }
@@ -50,6 +60,7 @@ final class Runner implements Runnable {
     private boolean waitScaled(int ms) { return waitMs(scale(ms)); }
 
     @Override public void run() {
+        long started = System.currentTimeMillis();
         try {
             while (!stopped()) {
                 pass++;
@@ -57,8 +68,19 @@ final class Runner implements Runnable {
                 if (m.repeat > 0 && pass >= m.repeat) break;
                 if (!waitScaled(Math.max(1, m.repeatDelay))) break;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            end(3, "오류: " + e, false);
         } finally {
+            if (resKind < 0) end(stopped() ? 1 : 0, "", false);
+            try {
+                if (Store.s.logRuns) {
+                    RunRec r = new RunRec();
+                    r.at = RunLog.stamp(started); r.name = m.name; r.kind = 0;
+                    r.ms = (int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - started);
+                    r.passes = pass; r.finds = finds; r.misses = misses; r.res = resKind; r.detail = resDetail; r.shot = resShot;
+                    RunLog.add(r);
+                }
+            } catch (Throwable ignored) { }
             alive = false;
             h.finished(this);
         }
@@ -150,7 +172,7 @@ final class Runner implements Runnable {
                     if (sub != null && sub != m && depth < 6) { if (!exec(sub.acts, depth + 1)) return false; }
                     break;
                 }
-                case T.STOP: return false;
+                case T.STOP: end(0, (i + 1) + "번 줄 「매크로 정지」에서 끝남", false); return false;
                 case T.GLOBAL: {
                     int idx = Math.max(0, Math.min(T.GLOBAL_IDS.length - 1, a.mode));
                     h.global(T.GLOBAL_IDS[idx]);
@@ -169,7 +191,24 @@ final class Runner implements Runnable {
             if (res >= 0) {
                 int act = res == 1 ? a.okDo : a.failDo;
                 String lb = res == 1 ? a.okLabel : a.failLabel;
-                if (act == 2) return false;
+                // 횟수 조건: 찾은 횟수(누적) / 연속으로 못 찾은 횟수가 정한 만큼 돼야 위 동작
+                String cnt = "";
+                if (res == 1) {
+                    finds++; failCnt.put(a, 0);
+                    Integer c0 = okCnt.get(a); int c = (c0 == null ? 0 : c0) + 1;
+                    if (act != 0 && a.okN > 1) { if (c < a.okN) { act = 0; okCnt.put(a, c); } else { okCnt.put(a, 0); cnt = " (" + a.okN + "번째)"; } }
+                    else okCnt.put(a, c);
+                } else {
+                    misses++;
+                    Integer c0 = failCnt.get(a); int c = (c0 == null ? 0 : c0) + 1;
+                    if (act != 0 && a.failN > 1) { if (c < a.failN) { act = 0; failCnt.put(a, c); } else { failCnt.put(a, 0); cnt = " (" + a.failN + "번 연속)"; } }
+                    else failCnt.put(a, c);
+                }
+                if (act == 2) {
+                    String what = T.IMAGE.equals(a.type) ? "그림" : "색";
+                    end(2, (i + 1) + "번 줄 「" + T.name(a.type) + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈춤", res == 0);
+                    return false;
+                }
                 if (act == 1) { Integer j = labels.get(lb); if (j != null) i = j; }
             }
         }

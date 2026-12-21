@@ -163,7 +163,10 @@ final class ActEditor {
         ok.setOnItemSelectedListener(u); fail.setOnItemSelectedListener(u);
         okl.setVisibility(act.okDo == 1 ? View.VISIBLE : View.GONE);
         fl.setVisibility(act.failDo == 1 ? View.VISIBLE : View.GONE);
+        add(Ui.row(a, "찾은 횟수", num(Math.max(1, act.okN), 1, 1000000, 1, 120, v -> act.okN = v), Ui.text(a, "번째마다 위 동작", 13, Ui.SUB, false)));
+        add(Ui.row(a, "못 찾은 횟수", num(Math.max(1, act.failN), 1, 1000000, 1, 120, v -> act.failN = v), Ui.text(a, "번 연속이면 위 동작", 13, Ui.SUB, false)));
         info("라벨로 이동: 같은 매크로 안의 「라벨」 줄로 건너뛰어요. 조건에 따라 다른 동작을 하게 만들 때 써요.");
+        info("횟수 예) 찾은 횟수 10 + 「매크로 정지」 → 10번째 찾으면 멈춤. 못 찾은 횟수 3 + 「라벨로 이동」 → 3번 연속 못 찾으면 그 라벨로. 1이면 매번이에요.");
     }
 
     // ---------- 종류별 ----------

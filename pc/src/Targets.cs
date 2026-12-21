@@ -104,8 +104,10 @@ namespace KeyMacroPro
             On = true; Loops = 0; Cur = -1; Started = DateTime.Now; Paused = false; pausedMs = 0; Total = tg.Count;
             var h = RunChanged; if (h != null) h(true);
             Point home = Native.Cursor();
+            string setName = eng.St.CurName ?? "";
             th = new Thread(() =>
             {
+                int res = 0; string detail = "";
                 try
                 {
                     if (s.TStartDelay > 0 && stopEv.WaitOne(s.TStartDelay)) return;
@@ -130,9 +132,20 @@ namespace KeyMacroPro
                         if (s.TLoopDelay > 0 && stopEv.WaitOne(s.TLoopDelay)) break;
                     }
                 }
-                catch { }
+                catch (Exception ex) { res = 3; detail = "오류: " + ex.Message; Log.Write("과녁 실행", ex); }
                 finally
                 {
+                    if (res == 0 && stopEv.WaitOne(0)) res = 1;
+                    try
+                    {
+                        if (s.LogRuns)
+                            RunLog.Add(new RunRec
+                            {
+                                At = Started.ToString("yyyy-MM-dd HH:mm:ss"), Name = "과녁" + (setName.Length > 0 ? ": " + setName : "") + " (" + tg.Count + "개)",
+                                Kind = 1, Sec = Elapsed.TotalSeconds, Passes = Loops, Res = res, Detail = detail
+                            });
+                    }
+                    catch { }
                     try { Input.Button(0, false); } catch { }
                     if (s.TReturnMouse) Input.MoveTo(home.X, home.Y);
                     On = false; Cur = -1;

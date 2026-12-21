@@ -43,6 +43,7 @@ namespace KeyMacroPro
         Switch watchSw;
         DataGridView mGrid, aGrid;
         Macro Sel;
+        LogPage logPage;
         List<Act> clip = new List<Act>();
         readonly HashSet<int> downKeys = new HashSet<int>();
         Action<Point, Color> pickCb; Form pickDlg; FormWindowState pickState;
@@ -82,6 +83,8 @@ namespace KeyMacroPro
             fl.Changed += () => { if (curPage == "막대") barPage.Refresh(); };
             BuildClickerPage();
             BuildToolsPage();
+            logPage = new LogPage(this, st);
+            logPage.Build(Page("기록"));
             BuildSettingsPage();
             BuildHelpPage();
             ShowPage("매크로");
@@ -165,6 +168,7 @@ namespace KeyMacroPro
             if (WindowState == FormWindowState.Normal) { S.W = (int)(Width / Th.Scale); S.H = (int)(Height / Th.Scale); }
             st.Save();
             hooks.Dispose();
+            Ocr.Shutdown();
             if (tray != null) tray.Visible = false;
             base.OnFormClosing(e);
         }
@@ -192,10 +196,10 @@ namespace KeyMacroPro
 
             var tabs = new Panel { Dock = DockStyle.Top, Height = Th.P(46), BackColor = Th.Bg, Padding = new Padding(Th.P(10), Th.P(6), Th.P(10), 0) };
             var tf = new Flow { Dock = DockStyle.Fill, AutoSize = false };
-            foreach (var n in new[] { "매크로", "막대", "연타", "도구", "설정", "도움말" })
+            foreach (var n in new[] { "매크로", "막대", "연타", "도구", "기록", "설정", "도움말" })
             {
                 string name = n;
-                string icon = n == "매크로" ? "▤  " : n == "막대" ? "◉  " : n == "연타" ? "⚡  " : n == "도구" ? "✛  " : n == "설정" ? "⚙  " : "?  ";
+                string icon = n == "매크로" ? "▤  " : n == "막대" ? "◉  " : n == "연타" ? "⚡  " : n == "도구" ? "✛  " : n == "기록" ? "☰  " : n == "설정" ? "⚙  " : "?  ";
                 var b = new Btn(icon + n, Th.Bg, 110) { Tag = n, Height = Th.P(36) };
                 b.Click += (s, e) => ShowPage(name);
                 tabBtns.Add(b); tf.Controls.Add(b);
@@ -229,6 +233,7 @@ namespace KeyMacroPro
             curPage = name;
             foreach (var kv in pages) kv.Value.Visible = kv.Key == name;
             if (name == "막대" && barPage != null) barPage.Refresh();
+            if (logPage != null) { if (name == "기록") logPage.Show(); else logPage.Visible = false; }
             foreach (var b in tabBtns)
             {
                 bool on = (string)b.Tag == name;
@@ -1201,6 +1206,24 @@ namespace KeyMacroPro
             string s = p.X + ", " + p.Y + "   #" + (c.ToArgb() & 0xFFFFFF).ToString("X6");
             if (tHist != null) { tHist.Items.Insert(0, s); }
             try { Clipboard.SetText(s); } catch { }
+            // 설정창이 열려 있거나 녹화 중이면 좌표만 복사
+            bool busy = eng.Rec.On || fl.Recording;
+            foreach (Form f in Application.OpenForms) if (f.Modal || f is CaptureForm) busy = true;
+            if (S.PickDo == 1 && !busy)
+            {
+                if (eng.Targets.On) { Note("🎯 " + s + " 복사했어요 (과녁 실행 중이라 과녁은 안 놓았어요)", true); return; }
+                int n = fl.AddAt(p);
+                Note("🎯 (" + p.X + ", " + p.Y + ")에 " + n + "번 과녁을 놓았어요", true);
+                return;
+            }
+            if (S.PickDo == 2 && !busy)
+            {
+                if (Sel == null) { Note("🎯 " + s + " 복사했어요 (클릭을 넣을 매크로를 먼저 고르세요)", true); return; }
+                if (eng.IsRunning(Sel)) { Note("🎯 " + s + " 복사했어요 (매크로 실행 중이라 안 넣었어요)", true); return; }
+                InsertAct(new Act { Type = T.Click, X = p.X, Y = p.Y, Ms = 100 }, false);
+                Note("🎯 「" + Sel.Name + "」에 (" + p.X + ", " + p.Y + ") 클릭을 넣었어요", true);
+                return;
+            }
             Note("🎯 " + s + " 복사했어요", true);
         }
 
@@ -1213,7 +1236,7 @@ namespace KeyMacroPro
 
             Func<string, int, Card> mk = (title, h) => new Card(title) { Width = Th.P(470), Height = Th.P(h), Margin = new Padding(0, 0, Th.P(12), Th.P(12)) };
 
-            var c1 = mk("단축키", 260);
+            var c1 = mk("단축키", 340);
             var t1 = Form2();
             Func<int, Action<int>, KeyBox> kb = (v, set) => { var k = new KeyBox(v, 150) { AllowMods = false }; k.Changed += (s, e) => { if (k.Vk != 0) { set(k.Vk); Dirty(); Note("단축키를 바꿨어요. 화면 글자는 다시 켜면 바뀌어요.", false); } }; return k; };
             AddRow(t1, "전체 정지", kb(S.StopVk, v => S.StopVk = v));
@@ -1221,6 +1244,12 @@ namespace KeyMacroPro
             AddRow(t1, "좌표·색 따기", kb(S.PickVk, v => S.PickVk = v));
             AddRow(t1, "연타 켜기/끄기", kb(S.ClickVk, v => S.ClickVk = v));
             AddRow(t1, "과녁 시작/정지", kb(S.BarVk, v => S.BarVk = v));
+            var pd = Th.Combo(new[] { "좌표·색만 복사", "그 자리에 과녁 놓기", "선택한 매크로에 클릭 넣기" }, Math.Max(0, Math.Min(2, S.PickDo)), 210);
+            pd.SelectedIndexChanged += (s, e) => { S.PickDo = pd.SelectedIndex; Dirty(); };
+            AddRow(t1, KeyName.Base(S.PickVk) + " 따로 누르면", pd);
+            var pdl = Th.L("동작 설정창의 「" + KeyName.Base(S.PickVk) + "로 따기」는 그대로예요. 언제든 좌표·색은 복사돼요.", Th.FS, Th.Sub);
+            pdl.MaximumSize = new Size(Th.P(320), 0);
+            AddRow(t1, "", pdl);
             c1.Controls.Add(t1);
 
             var c2 = mk("입력 방식", 230);
@@ -1316,18 +1345,22 @@ namespace KeyMacroPro
 "■ 기본 단축키 (설정에서 바꿀 수 있어요)\n" +
 "  " + stop + "  전체 정지 (언제든 모든 매크로·연타를 멈춤)\n" +
 "  " + rec + "  녹화 시작 / 끝\n" +
-"  " + pick + "  좌표·색 따기\n" +
+"  " + pick + "  좌표·색 따기 (따로 누르면 [설정]에서 고른 대로: 그 자리에 과녁 놓기 / 선택한 매크로에 클릭 넣기)\n" +
 "  " + ck + "  연타 켜기 / 끄기\n\n" +
 "■ 동작 종류\n" +
 "  키보드: 키 입력(조합키, 꾹 누르기), 글자 입력(한글 가능, 붙여넣기), 백그라운드 키\n" +
 "  마우스: 클릭(더블·꾹), 이동(부드럽게), 드래그, 휠, 백그라운드 클릭\n" +
-"  대기·조건: 대기(랜덤 시간), 색 찾기, 이미지 찾기, 창 찾기\n" +
+"  대기·조건: 대기(랜덤 시간), 색 찾기, 이미지 찾기, 글자 찾기(화면 글자 읽기), 창 찾기\n" +
 "  흐름: 반복 시작/끝(겹쳐 쓰기 가능), 라벨, 라벨로 이동, 다른 매크로 실행, 정지\n" +
 "  기타: 프로그램 실행, 소리·알림, 메모\n\n" +
 "■ 조건 쓰는 법 (예: 버튼이 보이면 누르고, 없으면 기다리기)\n" +
 "  1. 「이미지 찾기」에서 「✂ 화면에서 자르기」로 버튼 그림을 저장\n" +
 "  2. 「찾으면 클릭」 켜기, 「기다리는 시간」 5000ms\n" +
-"  3. 「못 찾았을 때 → 라벨로 이동」으로 처음으로 돌아가게 하면 될 때까지 반복해요.\n\n" +
+"  3. 「못 찾았을 때 → 라벨로 이동」으로 처음으로 돌아가게 하면 될 때까지 반복해요.\n" +
+"  · 「찾은 횟수」 10 + 「매크로 정지」: 10번째 찾으면 멈춤 · 「못 찾은 횟수」 3: 3번 연속 못 찾을 때만 그 동작\n" +
+"  · 「글자 찾기」: 「보상 받기」처럼 화면에 보이는 글자를 찾아요. 「지금 화면 읽어보기」로 미리 시험해 보세요.\n\n" +
+"■ 실행 기록\n" +
+"  [기록] 탭에서 언제 몇 바퀴 돌았는지, 어디서 왜 멈췄는지 봐요. 조건 때문에 멈추면 그 순간 화면 사진도 남아요.\n\n" +
 "■ 키 방식\n" +
 "  누르면 시작/다시 누르면 정지 · 누르고 있는 동안만 · 누를 때마다 처음부터\n" +
 "  시작 키로 마우스 휠버튼·옆버튼(앞으로/뒤로)도 쓸 수 있어요.\n\n" +

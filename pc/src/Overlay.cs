@@ -858,6 +858,17 @@ namespace KeyMacroPro
             if (n == 0) eng.Note("과녁을 끌어서 누를 곳에 놓으세요. 두 번 클릭하면 설정, 오른쪽 클릭하면 메뉴.");
         }
 
+        // F8: 마우스가 있는 자리에 클릭 과녁 바로 놓기. 몇 번째인지 반환
+        public int AddAt(Point p)
+        {
+            if (Recording) return st.Cur.Count;
+            st.Cur.Add(new Tgt { X = p.X, Y = p.Y });
+            if (Hidden) SetHidden(false);
+            if (!Bar.Visible) ShowBar(); else Ov.Render();
+            Save();
+            return st.Cur.Count;
+        }
+
         void TargetMenu(int i, Point p)
         {
             if (i < 0 || i >= st.Cur.Count) return;

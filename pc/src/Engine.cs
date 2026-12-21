@@ -240,8 +240,20 @@ namespace KeyMacroPro
         public string Now = "";
         static readonly Random rnd = new Random();
         int steps;
+        // 실행 기록
+        int resKind = -1; string resDetail = "", resShot = "";
+        int finds, misses, passes;
+        readonly Dictionary<Act, int> okCnt = new Dictionary<Act, int>(), failCnt = new Dictionary<Act, int>();
+        bool ocrWarned;
 
         public Runner(Engine e, Macro m) { eng = e; M = m; }
+
+        void End(int kind, string detail, bool shot)
+        {
+            if (resKind >= 0) return;
+            resKind = kind; resDetail = detail ?? "";
+            if (shot && eng.S.LogRuns) resShot = RunLog.Shot();
+        }
 
         public void Start()
         {
@@ -260,20 +272,33 @@ namespace KeyMacroPro
 
         void Body()
         {
+            var started = DateTime.Now;
             try
             {
                 int pass = 0;
                 while (!Stopped)
                 {
-                    pass++;
+                    pass++; passes = pass;
                     if (!Exec(M.Acts, 0)) break;
                     if (M.Repeat > 0 && pass >= M.Repeat) break;
                     if (!WaitScaled(Math.Max(1, M.RepeatDelay))) break;
                 }
             }
-            catch (Exception ex) { eng.Note("오류: " + M.Name + " - " + ex.Message); }
+            catch (Exception ex) { End(3, "오류: " + ex.Message, true); eng.Note("오류: " + M.Name + " - " + ex.Message); Log.Write("매크로 실행 (" + M.Name + ")", ex); }
             finally
             {
+                if (resKind < 0) { if (Stopped) End(1, "", false); else End(0, "", false); }
+                try
+                {
+                    if (eng.S.LogRuns)
+                        RunLog.Add(new RunRec
+                        {
+                            At = started.ToString("yyyy-MM-dd HH:mm:ss"), Name = M.Name, Kind = 0,
+                            Sec = (DateTime.Now - started).TotalSeconds, Passes = passes, Finds = finds, Misses = misses,
+                            Res = resKind, Detail = resDetail, Shot = resShot
+                        });
+                }
+                catch { }
                 Alive = false;
                 eng.Finished(this);
             }
@@ -341,6 +366,7 @@ namespace KeyMacroPro
                         break;
                     case T.Color: res = DoColor(a) ? 1 : 0; if (Stopped) return false; break;
                     case T.Image: res = DoImage(a) ? 1 : 0; if (Stopped) return false; break;
+                    case T.Ocr: res = DoOcr(a) ? 1 : 0; if (Stopped) return false; break;
                     case T.Window: res = DoWindow(a) ? 1 : 0; if (Stopped) return false; break;
                     case T.LoopStart:
                         if (loops.Count > 0 && loops.Peek()[0] == i) loops.Pop();
@@ -358,7 +384,7 @@ namespace KeyMacroPro
                         {
                             int j;
                             if (labels.TryGetValue(a.Label ?? "", out j)) i = j;
-                            else { eng.Note("「" + M.Name + "」: 라벨 「" + (a.Label ?? "") + "」을 못 찾아서 멈췄어요."); return false; }
+                            else { End(3, (i + 1) + "번 줄: 라벨 「" + (a.Label ?? "") + "」이 없어요", false); eng.Note("「" + M.Name + "」: 라벨 「" + (a.Label ?? "") + "」을 못 찾아서 멈췄어요."); return false; }
                         }
                         break;
                     case T.Call:
@@ -382,17 +408,34 @@ namespace KeyMacroPro
                         break;
                     case T.BgKey: DoBgKey(a); break;
                     case T.BgClick: DoBgClick(a); break;
-                    case T.Stop: return false;
+                    case T.Stop: End(0, (i + 1) + "번 줄 「매크로 정지」에서 끝남", false); return false;
                 }
 
                 if (res >= 0)
                 {
                     int act = res == 1 ? a.OkDo : a.FailDo;
                     string lb = res == 1 ? a.OkLabel : a.FailLabel;
+                    // 횟수 조건: 찾은 횟수(누적) / 연속으로 못 찾은 횟수가 정한 만큼 돼야 위 동작
+                    string cnt = "";
+                    if (res == 1)
+                    {
+                        finds++; failCnt[a] = 0;
+                        int c; okCnt.TryGetValue(a, out c); c++;
+                        if (act != 0 && a.OkN > 1) { if (c < a.OkN) { act = 0; okCnt[a] = c; } else { okCnt[a] = 0; cnt = " (" + a.OkN + "번째)"; } }
+                        else okCnt[a] = c;
+                    }
+                    else
+                    {
+                        misses++;
+                        int c; failCnt.TryGetValue(a, out c); c++;
+                        if (act != 0 && a.FailN > 1) { if (c < a.FailN) { act = 0; failCnt[a] = c; } else { failCnt[a] = 0; cnt = " (" + a.FailN + "번 연속)"; } }
+                        else failCnt[a] = c;
+                    }
                     if (act == 2)
                     {
-                        string what = a.Type == T.Image ? "그림" : a.Type == T.Color ? "색" : a.Type == T.Window ? "창" : "조건";
-                        eng.Note("「" + M.Name + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + " 멈췄어요 (" + (i + 1) + "번 줄 설정)");
+                        string what = a.Type == T.Image ? "그림" : a.Type == T.Color ? "색" : a.Type == T.Window ? "창" : a.Type == T.Ocr ? "글자" : "조건";
+                        End(2, (i + 1) + "번 줄 「" + T.Name(a.Type) + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈춤", res == 0);
+                        eng.Note("「" + M.Name + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈췄어요 (" + (i + 1) + "번 줄 설정)");
                         return false;
                     }
                     if (act == 1)
@@ -401,7 +444,7 @@ namespace KeyMacroPro
                         // 라벨을 안 골랐으면 이 매크로의 첫 라벨로
                         if (string.IsNullOrEmpty(lb)) lb = FirstLabel(acts);
                         if (lb != null && labels.TryGetValue(lb, out j)) i = j;
-                        else { eng.Note("「" + M.Name + "」: 이동할 라벨 「" + (lb ?? "") + "」을 못 찾아서 멈췄어요. 동작을 다시 확인해 주세요."); return false; }
+                        else { End(3, (i + 1) + "번 줄: 이동할 라벨 「" + (lb ?? "") + "」이 없어요", false); eng.Note("「" + M.Name + "」: 이동할 라벨 「" + (lb ?? "") + "」을 못 찾아서 멈췄어요. 동작을 다시 확인해 주세요."); return false; }
                     }
                 }
             }
@@ -555,6 +598,20 @@ namespace KeyMacroPro
             Point found = Point.Empty;
             var area = Finder.Region(a.RX1, a.RY1, a.RX2, a.RY2);
             bool ok = Poll(a.Timeout, () => Finder.FindImage(a.Path, area, a.Thr, a.Tol, out found));
+            if (ok)
+            {
+                eng.LastFound = found;
+                if (a.ClickFound) ClickAt(a, found);
+            }
+            return ok;
+        }
+
+        bool DoOcr(Act a)
+        {
+            Point found = Point.Empty; string err = null;
+            var area = Finder.Region(a.RX1, a.RY1, a.RX2, a.RY2);
+            bool ok = Poll(a.Timeout, () => { Point f; string e; bool r = Ocr.Find(area, a.Text, a.Match, out f, out e); found = f; if (e != null) err = e; return r; });
+            if (err != null && !ocrWarned) { ocrWarned = true; eng.Note("「" + M.Name + "」 글자 찾기: " + err); }
             if (ok)
             {
                 eng.LastFound = found;

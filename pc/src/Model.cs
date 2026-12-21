@@ -13,12 +13,12 @@ namespace KeyMacroPro
         public const string Key = "key", Text = "text", Click = "click", Move = "move", Drag = "drag", Wheel = "wheel",
             Delay = "delay", Color = "color", Image = "image", Label = "label", Goto = "goto", LoopStart = "loop",
             LoopEnd = "loopend", Call = "call", Run = "run", Window = "window", BgKey = "bgkey", BgClick = "bgclick",
-            Sound = "sound", Stop = "stop", Comment = "comment";
+            Sound = "sound", Stop = "stop", Comment = "comment", Ocr = "ocr";
 
         public static readonly string[][] Groups = {
             new[]{"키보드", Key, Text, BgKey},
             new[]{"마우스", Click, Move, Drag, Wheel, BgClick},
-            new[]{"대기·조건", Delay, Color, Image, Window},
+            new[]{"대기·조건", Delay, Color, Image, Ocr, Window},
             new[]{"흐름", LoopStart, LoopEnd, Label, Goto, Call, Stop},
             new[]{"기타", Run, Sound, Comment},
         };
@@ -38,6 +38,7 @@ namespace KeyMacroPro
                 case Delay: return "대기";
                 case Color: return "색 찾기";
                 case Image: return "이미지 찾기";
+                case Ocr: return "글자 찾기";
                 case Window: return "창 찾기·활성화";
                 case LoopStart: return "반복 시작";
                 case LoopEnd: return "반복 끝";
@@ -75,6 +76,8 @@ namespace KeyMacroPro
         public int OffX, OffY;        // 클릭 위치 보정
         public int OkDo, FailDo;      // 0 계속 1 라벨로 2 매크로 정지
         public string OkLabel = "", FailLabel = "";
+        public int OkN = 1, FailN = 1;  // 몇 번째 찾았을 때 / 몇 번 연속 못 찾았을 때 위 동작 (1 = 매번)
+        public int Match;             // 글자 찾기: 0 들어 있으면 1 줄 전체가 똑같으면
         public string Label = "";
         public bool Off;              // 이 줄 건너뛰기
 
@@ -150,6 +153,8 @@ namespace KeyMacroPro
         public int TLoopDelay = 0, TStartDelay = 0;
         public bool TReturnMouse = false;
         public bool TRecWait = true;            // 녹화할 때 쉰 시간을 그대로 대기로
+        public int PickDo = 1;                  // F8을 따로 누르면: 0 좌표만 복사 1 그 자리에 과녁 2 선택한 매크로에 클릭 추가
+        public bool LogRuns = true;             // 실행 기록 남기기
         public bool AutoUpdate = true;
         public int LastUpdateDay = 0;
     }

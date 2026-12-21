@@ -13,8 +13,9 @@ namespace KeyMacroPro
         static string KeyMode(int m) { return m == 1 ? " 누르기" : m == 2 ? " 떼기" : ""; }
         static string Branch(Act a)
         {
-            string ok = a.OkDo == 1 ? "있으면 → [" + a.OkLabel + "]" : a.OkDo == 2 ? "있으면 → 정지" : "";
-            string no = a.FailDo == 1 ? "없으면 → [" + a.FailLabel + "]" : a.FailDo == 2 ? "없으면 → 정지" : "";
+            string okn = a.OkN > 1 ? " (" + a.OkN + "번째)" : "", non = a.FailN > 1 ? " (" + a.FailN + "번 연속)" : "";
+            string ok = a.OkDo == 1 ? "있으면" + okn + " → [" + a.OkLabel + "]" : a.OkDo == 2 ? "있으면" + okn + " → 정지" : "";
+            string no = a.FailDo == 1 ? "없으면" + non + " → [" + a.FailLabel + "]" : a.FailDo == 2 ? "없으면" + non + " → 정지" : "";
             string s = (ok + (ok != "" && no != "" ? ", " : "") + no);
             return s == "" ? "" : "  · " + s;
         }
@@ -44,6 +45,9 @@ namespace KeyMacroPro
                            (a.ClickFound ? " · 찾으면 클릭" : "") + Wait(a) + Branch(a);
                 case T.Image:
                     return Path.GetFileName(a.Path ?? "") + " · " + a.Thr + "% " + (a.RX1 >= 0 && a.RX2 > a.RX1 ? "(영역)" : "(전체 화면)") +
+                           (a.ClickFound ? " · 찾으면 클릭" : "") + Wait(a) + Branch(a);
+                case T.Ocr:
+                    return "\"" + (a.Text ?? "") + "\" 글자" + (a.Match == 1 ? " (줄 전체가 똑같이)" : "") + " · " + (a.RX1 >= 0 && a.RX2 > a.RX1 ? "(영역)" : "(전체 화면)") +
                            (a.ClickFound ? " · 찾으면 클릭" : "") + Wait(a) + Branch(a);
                 case T.Window: return "\"" + a.Win2 + "\" 창 " + (a.Mode == 0 ? "찾아서 앞으로" : "있는지 확인") + Wait(a) + Branch(a);
                 case T.LoopStart: return a.Count <= 0 ? "무한 반복 ↓" : a.Count + "번 반복 ↓";
@@ -272,8 +276,17 @@ namespace KeyMacroPro
                 if (fc.SelectedIndex == 1 && fl.Text.Trim() == "") return "「못 찾았을 때 → 라벨로 이동」의 라벨을 골라 주세요.";
                 return null;
             });
+            var okn = Num(Math.Max(1, A.OkN), 1, 1000000, 1, v => A.OkN = v, 120);
+            var okInfo = Th.L("번째 찾을 때마다 위 동작  (1 = 찾을 때마다)", Th.FS, Th.Sub);
+            Row("찾은 횟수", okn, okInfo);
+            var fn = Num(Math.Max(1, A.FailN), 1, 1000000, 1, v => A.FailN = v, 120);
+            var fInfo = Th.L("번 연속 못 찾으면 위 동작  (1 = 못 찾을 때마다)", Th.FS, Th.Sub);
+            Row("못 찾은 횟수", fn, fInfo);
+            EventHandler u2 = (s, e) => { okn.Enabled = okc.SelectedIndex != 0; fn.Enabled = fc.SelectedIndex != 0; };
             okc.SelectedIndexChanged += u; fc.SelectedIndexChanged += u; u(null, null);
+            okc.SelectedIndexChanged += u2; fc.SelectedIndexChanged += u2; u2(null, null);
             Info("라벨로 이동: 같은 매크로 안의 「라벨」 줄로 건너뛰어요. 조건에 따라 다른 동작을 하게 만들 때 써요.");
+            Info("횟수 예) 찾은 횟수 10 + 「매크로 정지」 → 10번째 찾으면 멈춤.  못 찾은 횟수 3 + 「라벨로 이동」 → 3번 연속 못 찾으면 그 라벨로. 횟수가 안 찼을 때는 다음 줄로 계속해요.");
         }
 
         void ClickFoundRows()
@@ -291,6 +304,50 @@ namespace KeyMacroPro
         void TimeoutRow()
         {
             Row("기다리는 시간", Num(A.Timeout, 0, 3600000, 500, v => A.Timeout = v, 140), Th.L("ms  (0 = 한 번만 확인)", Th.FS, Th.Sub));
+        }
+
+        // 지금 고른 영역을 읽어서 보여 주기 (이 창은 잠깐 숨김)
+        void ReadNow(Btn b, TextBox outL, TextBox want)
+        {
+            var area = Finder.Region(A.RX1, A.RY1, A.RX2, A.RY2);
+            b.Enabled = false; outL.ForeColor = Th.Sub; outL.Text = "읽는 중… (처음 한 번은 몇 초 걸려요)";
+            double op = Opacity; Opacity = 0; Refresh();
+            System.Threading.Thread.Sleep(150);
+            Bitmap shot = null;
+            try { shot = Finder.Capture(area); } catch { }
+            Opacity = op;
+            string target = want.Text; int match = A.Match;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string err = null, text = ""; bool hit = false;
+                try
+                {
+                    if (shot != null)
+                    {
+                        var words = Ocr.ReadShot(shot, area.Location, out err);
+                        text = Ocr.Text(words);
+                        Rectangle r; hit = target.Trim().Length > 0 && Ocr.Match(words, target, match, out r);
+                    }
+                }
+                catch (Exception ex) { err = ex.Message; }
+                finally { if (shot != null) shot.Dispose(); }
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (IsDisposed) return;
+                        b.Enabled = true;
+                        if (err != null && text.Length == 0) { outL.ForeColor = Th.Bad; outL.Text = err; }
+                        else
+                        {
+                            string t = text.Length == 0 ? "(읽은 글자가 없어요)" : text.Length > 400 ? text.Substring(0, 400) + " …" : text;
+                            outL.ForeColor = Th.Text;
+                            outL.Text = (target.Trim().Length > 0 ? (hit ? "✔ 「" + target + "」 찾았어요\r\n" : "✘ 「" + target + "」은 못 찾았어요\r\n") : "") + "읽은 글자:\r\n" + t;
+                        }
+                    }));
+                }
+                catch { }
+            });
         }
 
         // ---------- 종류별 화면 ----------
@@ -425,6 +482,23 @@ namespace KeyMacroPro
                         Row("색 오차", Num(A.Tol, 0, 120, 1, v => A.Tol = v), Th.L("화면 밝기가 조금 달라도 찾게", Th.FS, Th.Sub));
                         RegionRow();
                         Info("영역을 좁히면 훨씬 빨리 찾아요. PNG의 투명한 부분은 무시돼요.");
+                        TimeoutRow();
+                        ClickFoundRows();
+                        BranchRows();
+                    }
+                    break;
+                case T.Ocr:
+                    {
+                        var txt = Txt(A.Text, v => A.Text = v, 280);
+                        Row("찾을 글자", txt);
+                        Row("비교 방법", Cmb(new[] { "이 글자가 들어 있으면", "줄 전체가 똑같으면" }, Math.Min(1, A.Match), v => A.Match = v, 220));
+                        RegionRow();
+                        var readBtn = new Btn("📖 지금 화면 읽어보기", Th.Accent);
+                        var readOut = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Width = Th.P(430), Height = Th.P(96), BackColor = Th.Panel2, ForeColor = Th.Sub, BorderStyle = BorderStyle.None, Font = Th.FS, Text = "「지금 화면 읽어보기」를 누르면 고른 영역에서 읽은 글자가 여기 나와요." };
+                        readBtn.Click += (s, e) => ReadNow(readBtn, readOut, txt);
+                        Row("시험", readBtn);
+                        Row("", readOut);
+                        Info("윈도우에 들어 있는 글자 인식을 써요 (한국어·영어). 띄어쓰기와 대소문자는 무시해요. 영역을 좁히면 빠르고 정확해요.");
                         TimeoutRow();
                         ClickFoundRows();
                         BranchRows();

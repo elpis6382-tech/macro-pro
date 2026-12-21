@@ -64,6 +64,7 @@ class Act {
     public int offX = 0, offY = 0;
     public int okDo = 0, failDo = 0;
     public String okLabel = "", failLabel = "";
+    public int okN = 1, failN = 1;   // 몇 번째 찾았을 때 / 몇 번 연속 못 찾았을 때 위 동작 (1 = 매번)
     public String label = "", text = "", path = "", pkg = "";
     public int mode = 0;
     public int jitter = 0;
@@ -113,6 +114,7 @@ class Settings {
     public boolean showTimer = true, extraStart = false;
     public int extraX = -1, extraY = -1;
     public int lastUpdateCheck = 0;
+    public boolean logRuns = true;   // 실행 기록 남기기
 }
 
 final class Store {

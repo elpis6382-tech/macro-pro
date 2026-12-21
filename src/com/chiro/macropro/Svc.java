@@ -1363,6 +1363,17 @@ public class Svc extends AccessibilityService implements Host {
                     if (s.loopDelay > 0 && !nap(s.loopDelay)) break;
                 }
             } catch (InterruptedException ignored) { }
+            try {
+                if (s.logRuns) {
+                    long el = (paused ? pausedAt : System.currentTimeMillis()) - runStart - pausedTotal;
+                    boolean done = (s.stopMode == 1 && s.pRepeat > 0 && pointCycle >= s.pRepeat) || (s.stopMode == 2 && el >= s.stopSec * 1000L);
+                    RunRec r = new RunRec();
+                    r.at = RunLog.stamp(runStart); r.kind = 1;
+                    r.name = "과녁" + (Store.cur.name == null || Store.cur.name.isEmpty() ? "" : ": " + Store.cur.name) + " (" + acts.size() + "개)";
+                    r.ms = (int) Math.max(0, Math.min(Integer.MAX_VALUE, el)); r.passes = pointCycle; r.res = done ? 0 : 1;
+                    RunLog.add(r);
+                }
+            } catch (Throwable ignored) { }
             pointsOn = false; paused = false; countdown = 0;
             main.post(() -> { setTargetsTouch(true); buildBar(); changed(); });
         }, "points");

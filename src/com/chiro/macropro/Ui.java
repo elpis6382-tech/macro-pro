@@ -254,8 +254,9 @@ final class Desc {
     static String pos(int x, int y) { return "(" + x + ", " + y + ")"; }
     static String hex(int c) { return String.format("#%06X", c & 0xFFFFFF); }
     static String branch(Act a) {
-        String ok = a.okDo == 1 ? "있으면 → [" + a.okLabel + "]" : a.okDo == 2 ? "있으면 → 정지" : "";
-        String no = a.failDo == 1 ? "없으면 → [" + a.failLabel + "]" : a.failDo == 2 ? "없으면 → 정지" : "";
+        String okn = a.okN > 1 ? "(" + a.okN + "번째)" : "", non = a.failN > 1 ? "(" + a.failN + "번 연속)" : "";
+        String ok = a.okDo == 1 ? "있으면" + okn + " → [" + a.okLabel + "]" : a.okDo == 2 ? "있으면" + okn + " → 정지" : "";
+        String no = a.failDo == 1 ? "없으면" + non + " → [" + a.failLabel + "]" : a.failDo == 2 ? "없으면" + non + " → 정지" : "";
         String s = ok + (!ok.isEmpty() && !no.isEmpty() ? ", " : "") + no;
         return s.isEmpty() ? "" : " · " + s;
     }

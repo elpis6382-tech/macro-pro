@@ -249,6 +249,7 @@ public class MainActivity extends Activity {
             case "list": t = "고급 매크로"; break;
             case "edit": t = "매크로 편집"; break;
             case "set": t = "권한 · 앱 정보"; break;
+            case "history": t = "실행 기록"; break;
             case "help": t = "사용법"; break;
             default: t = "매크로 PRO";
         }
@@ -276,6 +277,7 @@ public class MainActivity extends Activity {
             case "list": pageList(box); break;
             case "edit": pageEdit(box); break;
             case "set": pageSet(box); break;
+            case "history": pageHistory(box); break;
             default: pageHelp(box); break;
         }
         final int y = scrollY;
@@ -826,6 +828,7 @@ public class MainActivity extends Activity {
                 {"saved", "설정값 저장", "과녁 저장 · 불러오기 · 내보내기"},
                 {"custom", "사용자 정의", "테마 · 막대 모양 · 과녁 크기"},
                 {"list", "고급 매크로", "조건 · 이미지 찾기 · 녹화 · 예약"},
+                {"history", "실행 기록", "몇 바퀴 · 걸린 시간 · 멈춘 이유"},
                 {"set", "권한 · 앱 정보", "접근성 · 업데이트 · 백업"},
                 {"help", "사용법", null},
         };
@@ -842,6 +845,65 @@ public class MainActivity extends Activity {
             b.setOnClickListener(v -> go(it[0]));
             box.addView(b, Ui.lpm(-1, -2, 16, 6, 16, 6));
         }
+    }
+
+    // ===================== 실행 기록 =====================
+    void pageHistory(LinearLayout box) {
+        java.util.List<RunRec> all = RunLog.all();
+        java.util.Collections.reverse(all);
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA).format(new java.util.Date());
+        int runs = 0, loops = 0, bad = 0; long ms = 0;
+        for (RunRec r : all) if (r.at.startsWith(today)) { runs++; loops += r.passes; ms += r.ms; if (r.res >= 2) bad++; }
+        LinearLayout c = Ui.card(this, "오늘");
+        c.addView(Ui.text(this, runs == 0 ? "오늘은 아직 실행한 기록이 없어요" : "실행 " + runs + "번 · " + loops + "바퀴 · " + RunLog.dur(ms) + (bad > 0 ? " · 멈춤 " + bad + "번" : " · 문제 없음"), 16, Ui.TEXT, true));
+        Switch on = Ui.sw(this, Store.s.logRuns);
+        on.setOnCheckedChangeListener((v, b) -> { Store.s.logRuns = b; Store.save(); });
+        c.addView(switchRow("기록 남기기", "실행할 때마다 몇 바퀴·걸린 시간·멈춘 이유를 남겨요. 조건으로 멈추면 그 순간 화면도요", on));
+        TextView clr = Ui.btn(this, "기록 모두 지우기", Ui.LINE);
+        clr.setOnClickListener(v -> new AlertDialog.Builder(this, Ui.dlgAlert())
+                .setTitle("기록 지우기").setMessage("실행 기록과 멈춘 순간 사진을 모두 지울까요?")
+                .setPositiveButton("모두 지우기", (d, w) -> { RunLog.clear(); render(); })
+                .setNegativeButton("취소", null).show());
+        c.addView(clr, Ui.lpm(-1, -2, 0, 8, 0, 0));
+        box.addView(c, Ui.cardLp());
+
+        LinearLayout l = Ui.card(this, "최근 기록");
+        if (all.isEmpty()) l.addView(Ui.sub(this, "아직 기록이 없어요. 과녁이나 고급 매크로를 실행하면 여기 쌓여요."));
+        int n = 0;
+        for (RunRec r : all) {
+            if (n++ >= 150) break;
+            LinearLayout row = Ui.vbox(this);
+            row.setPadding(Ui.dp(4), Ui.dp(8), Ui.dp(4), Ui.dp(8));
+            String at = r.at.startsWith(today) ? r.at.substring(11) : r.at.length() >= 16 ? r.at.substring(5, 16) : r.at;
+            row.addView(Ui.text(this, at + "   " + (r.kind == 1 ? "◉ " : "") + r.name, 14, Ui.TEXT, true));
+            row.addView(Ui.text(this, RunLog.dur(r.ms) + " · " + r.passes + "바퀴 · " + RunLog.resName(r.res) + (r.shot.isEmpty() ? "" : " · 사진 있음"), 12, r.res >= 2 ? Ui.WARN : Ui.SUB, false));
+            if (!r.detail.isEmpty()) row.addView(Ui.sub(this, r.detail));
+            row.setClickable(true);
+            row.setOnClickListener(v -> showRun(r));
+            l.addView(row);
+            View line = new View(this); line.setBackgroundColor(Ui.LINE);
+            l.addView(line, Ui.lp(-1, Math.max(1, Ui.dp(0.6f))));
+        }
+        box.addView(l, Ui.cardLp());
+    }
+
+    void showRun(RunRec r) {
+        LinearLayout v = Ui.vbox(this);
+        v.setPadding(Ui.dp(20), Ui.dp(8), Ui.dp(20), 0);
+        String s = (r.kind == 1 ? "과녁 실행" : "고급 매크로") + "\n시작 " + r.at + "\n걸린 시간 " + RunLog.dur(r.ms) + " · " + r.passes + "바퀴" +
+                (r.kind == 0 && r.finds + r.misses > 0 ? "\n찾음 " + r.finds + "번 · 못 찾음 " + r.misses + "번" : "") +
+                "\n결과: " + RunLog.resName(r.res) + (r.detail.isEmpty() ? "" : "\n" + r.detail);
+        v.addView(Ui.text(this, s, 14, Ui.TEXT, false));
+        java.io.File f = RunLog.shotFile(r);
+        if (f != null && f.exists()) {
+            android.widget.ImageView iv = new android.widget.ImageView(this);
+            iv.setAdjustViewBounds(true);
+            iv.setImageBitmap(android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath()));
+            v.addView(Ui.sub(this, "멈춘 순간 화면"), Ui.lpm(-1, -2, 0, 10, 0, 4));
+            v.addView(iv, Ui.lp(-1, Ui.dp(360)));
+        }
+        ScrollView sv = new ScrollView(this); sv.addView(v);
+        new AlertDialog.Builder(this, Ui.dlgAlert()).setTitle(r.name).setView(sv).setPositiveButton("닫기", null).show();
     }
 
     // ===================== 과녁 설정 =====================
@@ -1270,6 +1332,8 @@ public class MainActivity extends Activity {
                 {"새 과녁 종류", "＋를 길게 누르면 종류를 골라요: 터치 · 두 번 · 길게 · 스와이프 · 곡선 그리기 · 핀치 확대/축소 · 뒤로 · 홈 · 알림창 · 앱 실행.\n곡선: 손가락으로 길을 그리면 그대로 따라가요.\n동시 동작: 과녁 설정에서 「앞 과녁과 동시에」를 켜면 여러 손가락으로 한 번에 눌러요.\n● 녹화: 막대의 ●를 누르고 평소처럼 하면, 끝낼 때 과녁으로 바뀌어요."},
                 {"설정 · 설정값 저장", "[설정]: 터치 빈도, 터치 시간, 반복 횟수, 랜덤 거리, 스와이프 시간 + 빠른 설정\n[설정값 저장]: 과녁 배치를 이름 붙여 저장 · 불러오기 · 파일로 내보내기 · 가져오기"},
                 {"고급 매크로", "색 찾기 · 이미지 찾기 · 조건 분기 · 반복 · 녹화 · 예약 시작 · 앱 실행 · 글자 입력이 필요할 때 써요. 목록의 ▶로 실행하고, 도구 막대의 ■로 멈춰요."},
+                {"횟수 조건", "색·이미지 찾기의 「찾은 횟수」 「못 찾은 횟수」로 10번째 찾으면 멈추기, 3번 연속 못 찾으면 처음으로 같은 걸 만들어요."},
+                {"실행 기록", "메인의 「실행 기록」에서 언제 몇 바퀴 돌았는지, 걸린 시간, 왜 멈췄는지 봐요. 조건 때문에 멈추면 그 순간 화면도 남아요."},
                 {"알아 두기", "· 온라인 게임은 자동 터치를 감지해서 계정을 정지할 수 있어요. 혼자 하는 게임이나 반복 작업에 쓰세요.\n· 화면을 돌리면 좌표가 달라져요.\n· 접근성 권한이 풀리면 [권한 · 앱 정보]에서 다시 켜 주세요."},
         };
         for (String[] s : sec) {
