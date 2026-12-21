@@ -115,6 +115,7 @@ class Settings {
     public int extraX = -1, extraY = -1;
     public int lastUpdateCheck = 0;
     public boolean logRuns = true;   // 실행 기록 남기기
+    public boolean appOnlyShot = true; // 그림·색 찾을 때 이 앱의 막대·과녁은 빼고 찍기 (안드로이드 14+)
 }
 
 final class Store {

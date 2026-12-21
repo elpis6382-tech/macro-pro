@@ -74,6 +74,11 @@ final class Ui {
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
+    // 글자가 다 보이는 너비 밑으로 줄어들지 않게
+    static void noShrink(TextView t) {
+        int w = (int) Math.ceil(t.getPaint().measureText(t.getText().toString())) + t.getPaddingLeft() + t.getPaddingRight() + dp(2);
+        t.setMinWidth(w); t.setMinimumWidth(w);
+    }
     static TextView sub(Context c, String s) { return text(c, s, 12, SUB, false); }
 
     static TextView btn(Context c, String s, int color) {

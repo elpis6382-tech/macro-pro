@@ -70,6 +70,7 @@ public class Svc extends AccessibilityService implements Host {
     @Override protected void onServiceConnected() {
         Crash.install(this);
         I = this;
+        Dbg.install(this);
         main = new Handler(Looper.getMainLooper());
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         Ui.init(this);
@@ -207,7 +208,61 @@ public class Svc extends AccessibilityService implements Host {
     private long lastShot;
     @Override public Shot shot() { return shot(false); }
 
+    // 이 앱의 막대·과녁이 찍히지 않게, 안드로이드 14 이상에서는 맨 앞 앱 창만 찍어서 화면 크기 그림에 붙이기
+    static volatile String lastShotMode = "";
+    Shot shotApp() {
+        if (Build.VERSION.SDK_INT < 34) return null;
+        android.view.accessibility.AccessibilityWindowInfo pick = null;
+        long best = -1;
+        try {
+            for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                Rect b = new Rect(); w.getBoundsInScreen(b);
+                long area = (long) b.width() * b.height() + (w.isActive() || w.isFocused() ? 1L << 40 : 0);
+                if (area > best) { best = area; pick = w; }
+            }
+        } catch (Throwable t) { return null; }
+        if (pick == null) return null;
+        final Rect wb = new Rect(); pick.getBoundsInScreen(wb);
+        Rect disp = wm.getMaximumWindowMetrics().getBounds();
+        final int W = disp.width(), H = disp.height();
+        CountDownLatch l = new CountDownLatch(1);
+        final Shot[] out = {null};
+        final int[] err = {0};
+        try {
+            takeScreenshotOfWindow(pick.getId(), exec, new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult r) {
+                    try {
+                        HardwareBuffer hb = r.getHardwareBuffer();
+                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
+                        Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
+                        hw.recycle(); hb.close();
+                        int[] px = new int[W * H];
+                        int x0 = Math.max(0, wb.left), y0 = Math.max(0, wb.top);
+                        int cw = Math.min(sw.getWidth(), W - x0), ch = Math.min(sw.getHeight(), H - y0);
+                        if (cw > 0 && ch > 0) sw.getPixels(px, y0 * W + x0, W, 0, 0, cw, ch);
+                        sw.recycle();
+                        out[0] = new Shot(W, H, px);
+                    } catch (Throwable ignored) { }
+                    l.countDown();
+                }
+                @Override public void onFailure(int code) { err[0] = code; l.countDown(); }
+            });
+        } catch (Throwable t) { return null; }
+        try { l.await(3, TimeUnit.SECONDS); } catch (InterruptedException e) { return null; }
+        lastShot = System.currentTimeMillis();
+        lastShotMode = out[0] != null ? "window " + wb.toShortString() : "window fail " + err[0];
+        return out[0];
+    }
+
     synchronized Shot shot(boolean keep) {
+        if (!keep && Store.s.appOnlyShot) {
+            long wait = 360 - (System.currentTimeMillis() - lastShot);
+            if (wait > 0) try { Thread.sleep(wait); } catch (InterruptedException e) { return null; }
+            Shot s = shotApp();
+            if (s != null) return s;
+        }
+        lastShotMode = "full";
         for (int attempt = 0; attempt < 3; attempt++) {
             long wait = 360 - (System.currentTimeMillis() - lastShot);
             if (wait > 0) try { Thread.sleep(wait); } catch (InterruptedException e) { return null; }
@@ -481,6 +536,12 @@ public class Svc extends AccessibilityService implements Host {
             Ico close = ico("close", ring);
             tapDrag(close, this::closeBar, null);
             items.add(close);
+        }
+        // 가로 화면 등에서 막대가 화면보다 길면 단추를 줄여서 다 보이게
+        {
+            int limit = (vertical ? SH : SW) - Ui.dp(24);
+            int need = items.size() * b + Ui.dp(24);
+            if (need > limit) b = Math.max(Ui.dp(26), (limit - Ui.dp(24)) / Math.max(1, items.size()));
         }
         for (View v : items) {
             if (v == pState) panel.addView(v, new LinearLayout.LayoutParams(b, -2));
@@ -1505,12 +1566,13 @@ public class Svc extends AccessibilityService implements Host {
         t.setPadding(Ui.dp(4), 0, Ui.dp(10), 0);
         TextView x = Ui.btn(this, "취소", Ui.PANEL);
         x.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(6));
+        Ui.noShrink(t); Ui.noShrink(x);   // 떠 있는 창은 좁게 재서 글자가 「취:」처럼 잘릴 수 있음
         bar.addView(cam, Ui.lp(Ui.dp(40), Ui.dp(40)));
         bar.addView(t);
         bar.addView(x, Ui.lpm(-2, -2, 2, 0, 2, 0));
         LinearLayout box = Ui.vbox(this);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.addView(bar);
+        box.addView(bar, Ui.lp(-2, -2));   // 기본값(가득 채우기)이면 아래 안내 글 너비에 맞춰 줄어들어 「취소」가 잘림
         TextView hint = Ui.text(this, "찍고 싶은 화면을 띄운 다음 누르세요", 12, Ui.TEXT, true);
         hint.setBackground(Ui.round((Ui.BG & 0x00FFFFFF) | 0xDD000000, 10));
         hint.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
@@ -1533,7 +1595,12 @@ public class Svc extends AccessibilityService implements Host {
         };
         cam.setOnClickListener(go); t.setOnClickListener(go);
         x.setOnClickListener(v -> { removeView(camBar); camBar = null; setPanelVisible(true); if (cb != null) cb.done(null, null); });
+        // 떠 있는 창은 안드로이드가 좁게 재서 「취소」가 「취」로 잘림 → 직접 재서 너비를 정해 주기
+        box.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        lp.width = Math.min(SW, box.getMeasuredWidth());
         wm.addView(box, lp);
+        if (Dbg.ON) box.post(() -> android.util.Log.i("MPDBG", "cam box=" + box.getWidth() + " bar=" + bar.getWidth() + " cam=" + cam.getWidth() + " t=" + t.getWidth() + "/" + t.getMeasuredWidth()
+                + " x=" + x.getWidth() + " min=" + x.getMinWidth() + " text=" + x.getPaint().measureText("취소") + " ts=" + x.getTextSize() + " str=[" + x.getText() + "] lines=" + x.getLineCount() + " h=" + x.getHeight()));
     }
 
     // 2단계: 네모 칸 조절 (모서리 끌기 · 가운데 끌어 옮기기 · 돋보기)
@@ -1562,7 +1629,7 @@ public class Svc extends AccessibilityService implements Host {
             LinearLayout info = Ui.vbox(c); info.setGravity(Gravity.CENTER);
             info.addView(thumb, Ui.lp(Ui.dp(54), Ui.dp(40))); info.addView(size);
             TextView again = Ui.btn(c, "다시 찍기", Ui.BG), no = Ui.btn(c, "취소", Ui.BG), ok = Ui.btn(c, save ? "✔ 사용" : "✔ 이 영역", Ui.ACC);
-            for (TextView t : new TextView[]{again, no, ok}) { t.setTextSize(13); t.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9)); }
+            for (TextView t : new TextView[]{again, no, ok}) { t.setTextSize(13); t.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9)); Ui.noShrink(t); }
             bar.addView(info, Ui.lpm(-2, -2, 0, 0, 6, 0));
             bar.addView(again, Ui.lpm(-2, -2, 2, 0, 2, 0)); bar.addView(no, Ui.lpm(-2, -2, 2, 0, 2, 0)); bar.addView(ok, Ui.lpm(-2, -2, 2, 0, 0, 0));
             addView(bar, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
