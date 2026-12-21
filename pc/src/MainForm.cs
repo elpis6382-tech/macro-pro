@@ -980,7 +980,7 @@ namespace KeyMacroPro
             if (S.Hud && pickCb == null && !eng.Rec.On)
             {
                 if (names.Count > 0) hud.Show("▶ " + string.Join(", ", names) + (first != null ? "   " + first.Now : "") + "   (정지 " + KeyName.Base(S.StopVk) + ")", Th.Good);
-                else if (tg) hud.Show(eng.Targets.Status() + "   (정지 " + KeyName.Base(S.BarVk) + ")", Th.Good);
+                else if (tg) hud.Hide();   // 실행 중 상태는 막대 자리의 상태 카드에 표시
                 else if (clk) hud.Show("⚡ 연타 중 " + eng.Clicker.Done + "회   (" + KeyName.Base(S.ClickVk) + " 끄기)", Th.Warn);
                 else if ((DateTime.Now - noteTime).TotalSeconds < 2.5 && lastNote != "") hud.Show(lastNote, Th.Info);
                 else if (hud.Visible) hud.Hide();

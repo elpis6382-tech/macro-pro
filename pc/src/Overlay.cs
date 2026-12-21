@@ -578,6 +578,95 @@ namespace KeyMacroPro
         protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); base.OnMouseLeave(e); }
     }
 
+    // ===================== 과녁 실행 중 상태 카드 (정지 | 일시정지 | 반복·진행 / 시간) =====================
+    class RunCard : Form
+    {
+        public Func<TargetRunner> Runner;
+        public Settings S;
+        public event Action Stop, Pause;
+        int down = -1, hover = -1; Point downAt, orgLoc; bool dragging;
+
+        public RunCard()
+        {
+            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; TopMost = true; DoubleBuffered = true;
+            Size = new Size(Th.P(322), Th.P(64));
+        }
+        protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000 | 0x8; return cp; } }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override void WndProc(ref Message m) { if (m.Msg == 0x21) { m.Result = (IntPtr)3; return; } base.WndProc(ref m); }
+
+        Rectangle StopR { get { return new Rectangle(Th.P(4), Th.P(4), Th.P(54), Height - Th.P(8)); } }
+        Rectangle PauseR { get { return new Rectangle(Th.P(64), Th.P(4), Th.P(54), Height - Th.P(8)); } }
+        int At(Point p) { return StopR.Contains(p) ? 0 : PauseR.Contains(p) ? 1 : -1; }
+
+        public void PlaceAt(Rectangle near)
+        {
+            var wa = Screen.FromPoint(new Point(near.X + near.Width / 2, near.Y + near.Height / 2)).WorkingArea;
+            int x = near.Right - Width, y = near.Top;
+            if (near.X + near.Width / 2 < wa.X + wa.Width / 2) x = near.Left;
+            Location = new Point(Math.Max(wa.Left, Math.Min(wa.Right - Width, x)), Math.Max(wa.Top, Math.Min(wa.Bottom - Height, y)));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Th.Bg);
+            using (var pen = new Pen(Th.Text, Math.Max(1f, Th.Scale * 1.5f))) g.DrawRectangle(pen, 0.75f, 0.75f, Width - 1.5f, Height - 1.5f);
+            var r = Runner != null ? Runner() : null;
+            bool paused = r != null && r.Paused;
+            for (int i = 0; i < 2; i++)
+            {
+                var rc = i == 0 ? StopR : PauseR;
+                if (i == down || i == hover)
+                    using (var b = new SolidBrush(Th.Mix(Th.Bg, Th.Text, i == down ? 0.22 : 0.1))) using (var gp = Th.Round(rc, Th.P(8))) g.FillPath(b, gp);
+                int isz = Th.P(30);
+                g.DrawImage(Ico.Get(i == 0 ? "stop" : (paused ? "play" : "pause"), Th.Text, isz), rc.X + (rc.Width - isz) / 2, rc.Y + (rc.Height - isz) / 2);
+            }
+            using (var p = new Pen(Th.Line, 1))
+            {
+                g.DrawLine(p, Th.P(61), Th.P(14), Th.P(61), Height - Th.P(14));
+                g.DrawLine(p, Th.P(121), Th.P(14), Th.P(121), Height - Th.P(14));
+            }
+            int x0 = Th.P(130);
+            string loop = r == null ? "0" : (r.Loops + 1) + (S.TStopMode == 1 ? "/" + S.TRepeat : "");
+            string step = r == null ? "0 / 0" : Math.Max(0, r.Cur + 1) + " / " + r.Total;
+            int isz2 = Th.P(16), ty = Th.P(8);
+            g.DrawImage(Ico.Get("repeat", Th.Text, isz2), x0, ty + Th.P(1));
+            var f = Th.FB;
+            var lsz = TextRenderer.MeasureText(loop, f);
+            TextRenderer.DrawText(g, loop, f, new Point(x0 + isz2 + Th.P(3), ty), Th.Text);
+            int x1 = x0 + isz2 + Th.P(3) + lsz.Width + Th.P(6);
+            using (var p = new Pen(Th.Line, 1)) g.DrawLine(p, x1, ty + Th.P(2), x1, ty + Th.P(16));
+            g.DrawImage(Ico.Get("route", Th.Text, isz2), x1 + Th.P(6), ty + Th.P(1));
+            TextRenderer.DrawText(g, step, f, new Point(x1 + Th.P(6) + isz2 + Th.P(3), ty), Th.Text);
+            var el = r == null ? TimeSpan.Zero : r.Elapsed;
+            string tm = ((int)el.TotalHours).ToString("00") + " : " + el.Minutes.ToString("00") + " : " + el.Seconds.ToString("00");
+            using (var big = new Font("Consolas", Th.P(20), FontStyle.Bold, GraphicsUnit.Pixel))
+                TextRenderer.DrawText(g, tm, big, new Point(x0 - Th.P(2), Th.P(28)), paused ? Th.Sub : Th.Text);
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            // 정지·일시정지는 누르는 순간 바로 (실행 중 커서가 움직여도 카드가 끌려가지 않게)
+            int i = At(e.Location);
+            if (i >= 0) { var h = i == 0 ? Stop : Pause; if (h != null) h(); down = -1; Invalidate(); return; }
+            down = -1; downAt = Cursor.Position; orgLoc = Location; dragging = false; Capture = true;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (!Capture) { int h = At(e.Location); if (h != hover) { hover = h; Invalidate(); } return; }
+            var p = Cursor.Position; int dx = p.X - downAt.X, dy = p.Y - downAt.Y;
+            if (!dragging && Math.Abs(dx) + Math.Abs(dy) > Th.P(5)) dragging = true;
+            if (dragging)
+            {
+                var wa = Screen.FromPoint(p).WorkingArea;
+                Location = new Point(Math.Max(wa.Left, Math.Min(wa.Right - Width, orgLoc.X + dx)), Math.Max(wa.Top, Math.Min(wa.Bottom - Height, orgLoc.Y + dy)));
+            }
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { Capture = false; dragging = false; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); base.OnMouseLeave(e); }
+    }
+
     // ===================== 막대 · 과녁 · 녹화를 묶는 곳 =====================
     class Floating
     {
@@ -587,6 +676,8 @@ namespace KeyMacroPro
         public readonly BarForm Bar;
         public readonly TargetOverlay Ov;
         RecPanel rp;
+        RunCard card;
+        bool barBeforeRun;
         public bool Hidden;
         public bool Recording;
         bool recPaused;
@@ -616,6 +707,7 @@ namespace KeyMacroPro
                 bool dim = af != null && !(af is BarForm) && !(af is RecPanel) && !(af is TargetOverlay) && !(af is CaptureForm);
                 if (dim != Ov.Dim) { Ov.Dim = dim; if (Ov.Visible && !Recording) Ov.Render(); }
                 if (eng.Targets.On && !Hidden && eng.Targets.Cur != shownCur) { shownCur = eng.Targets.Cur; Ov.Cur = shownCur; Ov.Render(); }
+                if (card != null && card.Visible) card.Invalidate();
             };
             tick.Start();
         }
@@ -673,6 +765,25 @@ namespace KeyMacroPro
         {
             Ov.Mode = on ? 1 : 0; Ov.Cur = -1; shownCur = -2;
             Ov.SetPass(on);
+            // 실행 중에는 막대 대신 상태 카드 (정지 · 일시정지 · 반복 · 진행 · 시간)
+            if (card == null)
+            {
+                card = new RunCard { S = S, Runner = () => eng.Targets };
+                card.Stop += () => eng.Targets.Stop();
+                card.Pause += () => { eng.Targets.TogglePause(); card.Invalidate(); };
+            }
+            if (on)
+            {
+                barBeforeRun = Bar.Visible;
+                card.PlaceAt(Bar.Visible ? Bar.Bounds : new Rectangle(Screen.PrimaryScreen.WorkingArea.Right - Th.P(320), Screen.PrimaryScreen.WorkingArea.Top + Th.P(80), 1, 1));
+                if (Bar.Visible) Bar.Hide();
+                card.Show();
+            }
+            else
+            {
+                card.Hide();
+                if (barBeforeRun && S.BarOn && !Recording) { Bar.Show(); Bar.Clamp(); }
+            }
             if (Bar.Visible && !Hidden) Ov.Render();
             Bar.Invalidate();
             var h = Changed; if (h != null) h();

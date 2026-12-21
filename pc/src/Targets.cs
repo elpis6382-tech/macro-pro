@@ -82,7 +82,9 @@ namespace KeyMacroPro
         ManualResetEvent stopEv;
         public volatile bool On;
         public volatile int Cur = -1;
-        public int Loops;
+        public volatile bool Paused;
+        public int Loops, Total;
+        DateTime pauseAt; double pausedMs;
         public DateTime Started;
         static readonly Random rnd = new Random();
         public event Action<bool> RunChanged;   // 시작/끝 (UI가 과녁을 클릭 통과로 바꿈)
@@ -99,7 +101,7 @@ namespace KeyMacroPro
             if (tg.Count == 0) { eng.Note("과녁이 없어요. ◉로 과녁을 먼저 놓으세요."); return; }
             var s = eng.S;
             stopEv = new ManualResetEvent(false);
-            On = true; Loops = 0; Cur = -1; Started = DateTime.Now;
+            On = true; Loops = 0; Cur = -1; Started = DateTime.Now; Paused = false; pausedMs = 0; Total = tg.Count;
             var h = RunChanged; if (h != null) h(true);
             Point home = Native.Cursor();
             th = new Thread(() =>
@@ -111,6 +113,7 @@ namespace KeyMacroPro
                     {
                         for (int i = 0; i < tg.Count && !stopEv.WaitOne(0); i++)
                         {
+                            if (!WaitPause()) break;
                             Cur = i;
                             var t = tg[i];
                             for (int c = 0; c < Math.Max(1, t.Count) && !stopEv.WaitOne(0); c++)
@@ -123,7 +126,7 @@ namespace KeyMacroPro
                         }
                         Loops++;
                         if (s.TStopMode == 1 && Loops >= Math.Max(1, s.TRepeat)) break;
-                        if (s.TStopMode == 2 && (DateTime.Now - Started).TotalSeconds >= s.TSec) break;
+                        if (s.TStopMode == 2 && Elapsed.TotalSeconds >= s.TSec) break;
                         if (s.TLoopDelay > 0 && stopEv.WaitOne(s.TLoopDelay)) break;
                     }
                 }
@@ -180,12 +183,34 @@ namespace KeyMacroPro
 
         public void Stop() { if (stopEv != null) stopEv.Set(); }
 
+        // 일시정지: 지금 과녁까지 하고 멈춤, 다시 누르면 이어서
+        public void TogglePause()
+        {
+            if (!On) return;
+            if (Paused) { pausedMs += (DateTime.Now - pauseAt).TotalMilliseconds; Paused = false; }
+            else { pauseAt = DateTime.Now; Paused = true; }
+            eng.Changed();
+        }
+        bool WaitPause()
+        {
+            while (Paused) if (stopEv.WaitOne(50)) return false;
+            return !stopEv.WaitOne(0);
+        }
+        public TimeSpan Elapsed
+        {
+            get
+            {
+                double ms = ((Paused ? pauseAt : DateTime.Now) - Started).TotalMilliseconds - pausedMs;
+                return TimeSpan.FromMilliseconds(Math.Max(0, ms));
+            }
+        }
+
         public string Status()
         {
             var s = eng.S;
             string left = s.TStopMode == 1 ? " / " + s.TRepeat : "";
-            string tm = s.TStopMode == 2 ? "  " + Math.Max(0, s.TSec - (int)(DateTime.Now - Started).TotalSeconds) + "초 남음" : "";
-            return "▶ 과녁 실행 중  " + (Loops + 1) + left + "바퀴" + tm;
+            string tm = s.TStopMode == 2 ? "  " + Math.Max(0, s.TSec - (int)Elapsed.TotalSeconds) + "초 남음" : "";
+            return (Paused ? "❚❚ 일시정지  " : "▶ 과녁 실행 중  ") + (Loops + 1) + left + "바퀴" + tm;
         }
     }
 }

@@ -317,6 +317,9 @@ public class Svc extends AccessibilityService implements Host {
                 case "undo": return R.drawable.ic_undo;
                 case "photo": return R.drawable.ic_photo;
                 case "crop": return R.drawable.ic_crop;
+                case "repeat": return R.drawable.ic_repeat;
+                case "route": return R.drawable.ic_route;
+                case "timer": return R.drawable.ic_timer;
             }
             return 0;
         }
@@ -354,6 +357,7 @@ public class Svc extends AccessibilityService implements Host {
     static final String[] BAR_ALL = {"add", "swipe", "curve", "pinch", "minus", "rec", "save", "list", "gear", "eye"};
     static final String[] BAR_NAMES = {"◉ 과녁 추가 (길게: 종류 고르기)", "스와이프 추가", "곡선 그리기", "핀치 확대·축소 추가", "－ 마지막 과녁 지우기", "녹화해서 과녁 만들기", "저장 · 불러오기", "과녁 목록 편집", "설정 열기", "과녁 숨기기 / 보이기"};
     TextView pInfo; Ico pPause;
+    TextView rLoop, rStep, rTime;   // 과녁 실행 중 상태 카드
     final Handler tick = new Handler(Looper.getMainLooper());
     final Runnable ticker = new Runnable() { public void run() { updatePanel(); if (active()) tick.postDelayed(this, 500); } };
     boolean active() { return pointsOn || running() || rec != null; }
@@ -375,7 +379,7 @@ public class Svc extends AccessibilityService implements Host {
         boolean vertical = vertical();
         boolean ring = s.barLook == 0;
         Context c = this;
-        pInfo = null; pPause = null; pState = null;
+        pInfo = null; pPause = null; pState = null; rLoop = rStep = rTime = null;
         panel = new LinearLayout(c);
         panel.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         panel.setGravity(Gravity.CENTER);
@@ -390,6 +394,43 @@ public class Svc extends AccessibilityService implements Host {
         pPlay = ico("play", ring);
         pEye = ico(targetsHidden ? "eyeoff" : "eye", ring);
         List<View> items = new ArrayList<>();
+        if (active() && pointsOn) {
+            // 과녁 실행 중: 정지 | 일시정지 | 반복 횟수 · 진행 / 걸린 시간
+            panel.setOrientation(LinearLayout.HORIZONTAL);
+            panel.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(10), Ui.dp(4));
+            Ico stop = ico("stop", ring); tapDrag(stop, this::playPressed, null);
+            pPause = ico(paused ? "play" : "pause", ring); tapDrag(pPause, this::togglePause, null);
+            int bb = Math.max(b, Ui.dp(40));
+            panel.addView(stop, new LinearLayout.LayoutParams(bb, bb));
+            panel.addView(runDivider(), new LinearLayout.LayoutParams(Ui.dp(1), bb * 6 / 10));
+            panel.addView(pPause, new LinearLayout.LayoutParams(bb, bb));
+            panel.addView(runDivider(), new LinearLayout.LayoutParams(Ui.dp(1), bb * 6 / 10));
+            LinearLayout info = Ui.vbox(c);
+            info.setPadding(Ui.dp(8), 0, 0, 0);
+            LinearLayout top = Ui.hbox(c);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            Ico ir = ico("repeat", false); ir.setClickable(false);
+            top.addView(ir, Ui.lp(Ui.dp(18), Ui.dp(18)));
+            rLoop = Ui.text(c, "1", 13, Ui.TEXT, true);
+            top.addView(rLoop, Ui.lpm(-2, -2, 3, 0, 8, 0));
+            View sep = runDivider();
+            top.addView(sep, new LinearLayout.LayoutParams(Ui.dp(1), Ui.dp(14)));
+            Ico is = ico("route", false); is.setClickable(false);
+            LinearLayout.LayoutParams isl = Ui.lpm(0, 0, 8, 0, 0, 0); isl.width = Ui.dp(18); isl.height = Ui.dp(18);
+            top.addView(is, isl);
+            rStep = Ui.text(c, "0 / 0", 13, Ui.TEXT, true);
+            top.addView(rStep, Ui.lpm(-2, -2, 3, 0, 0, 0));
+            info.addView(top);
+            rTime = Ui.text(c, "00:00:00", 22, Ui.TEXT, true);
+            rTime.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
+            rTime.setIncludeFontPadding(false);
+            info.addView(rTime, Ui.lpm(-2, -2, 0, 2, 0, 0));
+            panel.addView(info, new LinearLayout.LayoutParams(-2, -2));
+            tapDrag(info, null, null);
+            finishBar(px, py, ow, oh);
+            tick.removeCallbacks(ticker); tick.post(ticker);
+            return;
+        }
         if (active()) {
             // 실행 표시줄
             if (pointsOn) { pPause = ico(paused ? "play" : "pause", ring); items.add(pPause); tapDrag(pPause, this::togglePause, null); }
@@ -445,6 +486,12 @@ public class Svc extends AccessibilityService implements Host {
             else panel.addView(v, new LinearLayout.LayoutParams(b, b));
         }
         finishBar(px, py, ow, oh);
+    }
+
+    View runDivider() {
+        View v = new View(this);
+        v.setBackgroundColor(Ui.LINE);
+        return v;
     }
 
     void finishBar(int px, int py, int ow, int oh) {
@@ -587,7 +634,16 @@ public class Svc extends AccessibilityService implements Host {
         if (panel == null) return;
         boolean on = running() || pointsOn;
         // 상태가 바뀌었으면 막대 다시 만들기
-        if ((pInfo != null) != active()) { buildBar(); return; }
+        boolean shownRun = pInfo != null || rTime != null;
+        if (shownRun != active() || (rTime != null) != (active() && pointsOn)) { buildBar(); return; }
+        if (rTime != null) {
+            long el = paused ? pausedAt - runStart - pausedTotal : System.currentTimeMillis() - runStart - pausedTotal;
+            rLoop.setText((pointCycle + 1) + (Store.s.stopMode == 1 ? "/" + Store.s.pRepeat : ""));
+            rStep.setText(pointIdx + " / " + pointTotal);
+            rTime.setText(countdown > 0 ? countdown + "초 뒤" : clock(el));
+            rTime.setAlpha(paused ? 0.5f : 1f);
+            if (pPause != null) pPause.set(paused ? "play" : "pause");
+        }
         if (pInfo != null) {
             boolean v = Store.s.barLayout == 0 || Store.s.barLayout == 2;
             String sep = v ? "\n" : " · ";
