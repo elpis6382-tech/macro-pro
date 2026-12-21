@@ -68,6 +68,7 @@ public class Svc extends AccessibilityService implements Host {
 
 
     @Override protected void onServiceConnected() {
+        Crash.install(this);
         I = this;
         main = new Handler(Looper.getMainLooper());
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -1569,7 +1570,7 @@ public class Svc extends AccessibilityService implements Host {
             updateThumb();
             ok.setOnClickListener(v -> done(true));
             no.setOnClickListener(v -> done(false));
-            again.setOnClickListener(v -> { removeView(this); cropper = null; bmp.recycle(); crop(save, cb); });
+            again.setOnClickListener(v -> { Svc.this.removeView(this); cropper = null; bmp.recycle(); crop(save, cb); });
         }
         void placeBar() {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
@@ -1587,6 +1588,7 @@ public class Svc extends AccessibilityService implements Host {
             } catch (Exception ignored) { }
         }
         @Override protected void onDraw(Canvas c) {
+            if (bmp.isRecycled()) return;
             int[] loc = new int[2]; getLocationOnScreen(loc);
             c.save(); c.translate(-loc[0], -loc[1]);
             c.drawBitmap(bmp, 0, 0, null);
@@ -1629,6 +1631,7 @@ public class Svc extends AccessibilityService implements Host {
         }
         @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (bmp.isRecycled()) return false;
             float x = e.getRawX(), y = e.getRawY();
             int W = bmp.getWidth(), H = bmp.getHeight(), min = Ui.dp(8);
             switch (e.getActionMasked()) {
@@ -1668,7 +1671,8 @@ public class Svc extends AccessibilityService implements Host {
             return true;
         }
         void done(boolean ok) {
-            removeView(this); cropper = null;
+            if (bmp.isRecycled()) return;   // 두 번 눌림
+            Svc.this.removeView(this); cropper = null;   // FrameLayout.removeView가 아니라 화면에서 떼기
             setPanelVisible(true);
             String path = null; Rect out = null;
             if (ok) {

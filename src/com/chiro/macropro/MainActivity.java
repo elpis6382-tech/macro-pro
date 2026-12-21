@@ -42,12 +42,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Crash.install(this);
         Ui.init(this);
         Store.load(this);
         Ui.theme(this);
         buildShell();
         String pg = getIntent() == null ? null : getIntent().getStringExtra("page");
         go(pg != null ? pg : "home");
+        showCrash();
         handleIntent(getIntent());
         int nowH = (int) (System.currentTimeMillis() / 3600000L);
         if (Store.s.autoUpdate && nowH - Store.s.lastUpdateCheck >= 12) h.postDelayed(() -> Updater.check(this, false), 1500);
@@ -209,6 +211,20 @@ public class MainActivity extends Activity {
 
     static String stamp() { return new java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.KOREA).format(new java.util.Date()); }
     static String safeName(String s) { return s.replaceAll("[\\\\/:*?\"<>|]", "_"); }
+
+    // 지난번에 앱이 멈췄으면 알려 주기 (접근성 다시 켜는 법 + 오류 내용 복사)
+    void showCrash() {
+        final String c = Crash.take(this);
+        if (c == null) return;
+        new AlertDialog.Builder(this, Ui.dlgAlert())
+                .setTitle("지난번에 앱이 멈췄어요")
+                .setMessage("불편을 드려 죄송해요. 앱이 멈추면 안드로이드가 접근성 권한을 꺼요.\n\n설정 → 접근성 → 설치된 앱 → 매크로 PRO에서 다시 켜 주세요.\n\n「오류 복사」를 눌러 내용을 보내 주시면 고칠 때 도움이 돼요.")
+                .setPositiveButton("오류 복사", (d, w) -> {
+                    try { ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("오류", c)); toast("복사했어요"); } catch (Exception ignored) { }
+                })
+                .setNeutralButton("접근성 설정 열기", (d, w) -> { try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception ignored) { } })
+                .setNegativeButton("닫기", null).show();
+    }
 
     @Override protected void onResume() {
         super.onResume();
