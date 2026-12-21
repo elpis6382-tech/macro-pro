@@ -30,6 +30,9 @@ final class Runner implements Runnable {
     private final CountDownLatch stopL = new CountDownLatch(1);
     volatile boolean alive;
     volatile String now = "";
+    volatile int line;            // 지금 몇 번째 줄 (막대에 보여 주기)
+    volatile boolean seeking;     // 그림·색 찾는 중
+    private final java.util.TreeMap<Integer, Integer> lineMiss = new java.util.TreeMap<>();
     volatile int pass = 0;
     private final Random rnd = new Random();
     private Thread th;
@@ -71,7 +74,12 @@ final class Runner implements Runnable {
         } catch (Throwable e) {
             end(3, "오류: " + e, false);
         } finally {
-            if (resKind < 0) end(stopped() ? 1 : 0, "", false);
+            if (resKind < 0) end(stopped() ? 1 : 0, stopped() && line > 0 ? "멈출 때 " + line + "번 줄 (" + T.name(m.acts.get(Math.min(m.acts.size() - 1, line - 1)).type) + ")" : "", false);
+            if (!lineMiss.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                for (java.util.Map.Entry<Integer, Integer> e : lineMiss.entrySet()) { if (sb.length() > 0) sb.append(", "); sb.append(e.getKey()).append("번 줄 ").append(e.getValue()).append("번"); }
+                resDetail = (resDetail.isEmpty() ? "" : resDetail + "\n") + "못 찾은 줄: " + sb;
+            }
             try {
                 if (Store.s.logRuns) {
                     RunRec r = new RunRec();
@@ -116,7 +124,7 @@ final class Runner implements Runnable {
             if (!appOk()) return false;
             if (++steps % 300 == 0 && !waitMs(1)) return false;
             now = (i + 1) + ". " + T.name(a.type);
-            if (depth == 0) h.step(this, i);
+            if (depth == 0) { line = i + 1; h.step(this, i); }
 
             // 여러 손가락 동시 동작 (녹화로 생김)
             if ((T.TAP.equals(a.type) || T.LONG.equals(a.type) || T.SWIPE.equals(a.type)) && i + 1 < acts.size() && acts.get(i + 1).multi) {
@@ -200,6 +208,7 @@ final class Runner implements Runnable {
                     else okCnt.put(a, c);
                 } else {
                     misses++;
+                    if (depth == 0) { Integer lm = lineMiss.get(i + 1); lineMiss.put(i + 1, lm == null ? 1 : lm + 1); }
                     Integer c0 = failCnt.get(a); int c = (c0 == null ? 0 : c0) + 1;
                     if (act != 0 && a.failN > 1) { if (c < a.failN) { act = 0; failCnt.put(a, c); } else { failCnt.put(a, 0); cnt = " (" + a.failN + "번 연속)"; } }
                     else failCnt.put(a, c);
@@ -237,6 +246,11 @@ final class Runner implements Runnable {
     private interface Check { Point run(Shot s); }
 
     private Point poll(int timeout, Check c) {
+        seeking = true;
+        try { return poll0(timeout, c); } finally { seeking = false; }
+    }
+
+    private Point poll0(int timeout, Check c) {
         long end = System.currentTimeMillis() + Math.max(0, timeout);
         while (!stopped()) {
             Shot s = h.shot();

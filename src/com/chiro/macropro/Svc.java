@@ -656,7 +656,7 @@ public class Svc extends AccessibilityService implements Host {
                     long el = paused ? pausedAt - runStart - pausedTotal : System.currentTimeMillis() - runStart - pausedTotal;
                     t = pointIdx + "/" + pointTotal + sep + (pointCycle + 1) + (Store.s.stopMode == 1 ? "/" + Store.s.pRepeat : "") + "회" + (Store.s.showTimer ? sep + clock(el) : "") + (paused ? sep + "일시정지" : "");
                 }
-            } else { Runner r = runner; t = "고급" + sep + (r == null ? 0 : r.pass) + "회"; }
+            } else { Runner r = runner; t = "고급" + sep + (r == null ? 0 : r.pass) + "회" + (r != null && r.line > 0 ? sep + r.line + "번 줄" + (r.seeking ? " 찾는 중" : "") : ""); }
             pInfo.setText(t);
             if (pPause != null) pPause.set(paused ? "play" : "pause");
         }
@@ -667,7 +667,7 @@ public class Svc extends AccessibilityService implements Host {
             Runner r = runner;
             if (pState != null) {
                 if (pointsOn) pState.setText(pointCycle + (Store.s.pRepeat > 0 ? "/" + Store.s.pRepeat : "") + "회");
-                else if (r != null && r.alive) pState.setText("고급");
+                else if (r != null && r.alive) pState.setText(r.line > 0 ? r.line + "번" + (r.seeking ? "🔍" : "") : "고급");
                 else pState.setText(Store.cur.acts.size() + "개");
             }
         }
