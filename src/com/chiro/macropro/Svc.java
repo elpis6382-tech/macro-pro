@@ -190,7 +190,27 @@ public class Svc extends AccessibilityService implements Host {
         if (text != null && !text.isEmpty()) toast(text);
     }
 
-    @Override public String fgPkg() { return fg; }
+    // 지금 맨 앞 앱: 화면 바뀜 알림만 기다리면, 게임을 먼저 켜 둔 상태에선 계속 빈칸이라 「앱 기다리는 중」에서 멈춤 → 직접 확인
+    private long fgAt;
+    @Override public String fgPkg() {
+        long now = System.currentTimeMillis();
+        if (fg.isEmpty() || now - fgAt > 700) {
+            fgAt = now;
+            try {
+                for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+                    if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    if (!w.isActive() && !w.isFocused()) continue;
+                    AccessibilityNodeInfo r = w.getRoot();
+                    if (r != null && r.getPackageName() != null) {
+                        String p = r.getPackageName().toString();
+                        if (!p.equals(getPackageName())) fg = p;
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        return fg;
+    }
 
     private volatile long lastStepUi;
     @Override public void step(Runner r, int idx) {

@@ -24,6 +24,20 @@ final class Dbg {
                 final String mode = i.getStringExtra("mode");
                 final String img = i.getStringExtra("img");
                 final int thr = i.getIntExtra("thr", 90), tol = i.getIntExtra("tol", 25);
+                if ("macros".equals(op)) { StringBuilder sb = new StringBuilder(); for (Macro m : Store.macros) sb.append("[").append(m.name).append("] ").append(m.acts.size()).append("줄  "); Log.i("MPDBG", "macros: " + sb); return; }
+                if ("run".equals(op)) { final String nm = i.getStringExtra("name"); final int ix = i.getIntExtra("idx", -1); svc.main.post(() -> { Macro mm = ix >= 0 && ix < Store.macros.size() ? Store.macros.get(ix) : null; for (Macro m : Store.macros) if (m.name.equals(nm)) mm = m; Log.i("MPDBG", "run " + nm + " " + (mm != null)); if (mm != null) svc.startMacro(mm); }); return; }
+                if ("stop".equals(op)) { svc.main.post(svc::stopAll); Log.i("MPDBG", "stop"); return; }
+                if ("dump".equals(op)) {
+                    final String nm = i.getStringExtra("name"); final int ix = i.getIntExtra("idx", -1);
+                    for (int q = 0; q < Store.macros.size(); q++) { Macro m = Store.macros.get(q); if (q == ix || m.name.equals(nm)) for (int k = 0; k < m.acts.size(); k++) { Act a = m.acts.get(k);
+                        Log.i("MPDBG", (k + 1) + " " + a.type + " path=" + a.path + " thr=" + a.thr + " tol=" + a.tol + " to=" + a.timeout + " click=" + a.clickFound + " ok=" + a.okDo + "/" + a.okLabel + " fail=" + a.failDo + "/" + a.failLabel + " lbl=" + a.label + " cnt=" + a.count + " reg=" + a.rx1 + "," + a.ry1 + "," + a.rx2 + "," + a.ry2 + " off=" + a.off + " only=" + m.onlyPkg); } }
+                    return;
+                }
+                if ("cp".equals(op) && img != null) { try { byte[] bs = java.nio.file.Files.readAllBytes(new File(Store.imageDir(), img).toPath()); File dst = new File(svc.getExternalFilesDir(null), "t_" + img); dst.delete(); try (FileOutputStream o = new FileOutputStream(dst)) { o.write(bs); } Log.i("MPDBG", "cp " + img + " " + bs.length); } catch (Exception e) { Log.e("MPDBG", "cp", e); } return; }
+                if ("setthr".equals(op)) { final int ix = i.getIntExtra("idx", 0), ln = i.getIntExtra("line", -1), v = i.getIntExtra("val", 80); svc.main.post(() -> { Macro m = Store.macros.get(ix); Act a = m.acts.get(ln - 1); Log.i("MPDBG", "setthr " + ln + " " + a.thr + " -> " + v); a.thr = v; Store.save(); }); return; }
+                if ("set".equals(op)) { final int ix = i.getIntExtra("idx", 0), ln = i.getIntExtra("line", -1), v = i.getIntExtra("val", 0); final String fld = i.getStringExtra("f"); svc.main.post(() -> { Act a = Store.macros.get(ix).acts.get(ln - 1);
+                    if ("failDo".equals(fld)) a.failDo = v; else if ("timeout".equals(fld)) a.timeout = v; else if ("okDo".equals(fld)) a.okDo = v; else if ("thr".equals(fld)) a.thr = v;
+                    Log.i("MPDBG", "set " + ln + " " + fld + "=" + v); Store.save(); }); return; }
                 if ("rm".equals(op) && img != null && img.startsWith("img_")) { boolean ok = new File(Store.imageDir(), img).delete(); Log.i("MPDBG", "rm " + img + " " + ok); return; }
                 if ("crop".equals(op)) { svc.main.post(() -> svc.crop(true, (pp, rr) -> Log.i("MPDBG", "crop done " + pp + " " + rr))); return; }
                 if ("closebar".equals(op)) { svc.main.post(() -> { if (svc.panel != null) svc.closeBar(); }); return; }

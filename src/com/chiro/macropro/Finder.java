@@ -93,13 +93,29 @@ final class Finder {
         return t;
     }
 
+    // 한 점이 맞는지: 그 자리 또는 1픽셀 둘레 안에 비슷한 색이 있으면 맞은 것으로 (게임이 그림을 1~2픽셀씩 어긋나게 그려도 찾게)
+    private static boolean nearAround(int[] px, int W, int H, int x, int y, int rgb, int tol) {
+        if (near(px[y * W + x], rgb, tol)) return true;
+        for (int oy = -1; oy <= 1; oy++) {
+            int yy = y + oy; if (yy < 0 || yy >= H) continue;
+            for (int ox = -1; ox <= 1; ox++) {
+                if (ox == 0 && oy == 0) continue;
+                int xx = x + ox; if (xx < 0 || xx >= W) continue;
+                if (near(px[yy * W + xx], rgb, tol)) return true;
+            }
+        }
+        return false;
+    }
+
     // 찾으면 그림 가운데 좌표
     static Point findImage(Shot s, Tpl t, Rect r, int thr, int tol) {
         if (t == null || t.c.length == 0) return null;
         int n = t.c.length, sn = t.sample.length;
-        int sAllow = sn * (100 - thr) / 100, fAllow = n * (100 - thr) / 100;
+        // 먼저 거르기는 넉넉하게(정확히 같은 자리만 비교), 자세히 볼 때는 1픽셀 어긋남까지 봐 줌
+        int sAllow = sn * Math.min(100, 100 - thr + 25) / 100, fAllow = n * (100 - thr) / 100;
         int maxY = r.bottom - t.h, maxX = r.right - t.w;
-        int[] px = s.px; int W = s.w;
+        int[] px = s.px; int W = s.w, H = s.h;
+        int bestMiss = Integer.MAX_VALUE; int bx = 0, by = 0;
         for (int y = r.top; y <= maxY; y++) {
             for (int x = r.left; x <= maxX; x++) {
                 int miss = 0; boolean ok = true;
@@ -109,12 +125,15 @@ final class Finder {
                 }
                 if (!ok) continue;
                 miss = 0;
+                int lim = Math.min(fAllow, bestMiss - 1);
                 for (int i = 0; i < n; i++) {
-                    if (!near(px[(y + t.dy[i]) * W + x + t.dx[i]], t.c[i], tol)) { if (++miss > fAllow) { ok = false; break; } }
+                    if (!nearAround(px, W, H, x + t.dx[i], y + t.dy[i], t.c[i], tol)) { if (++miss > lim) { ok = false; break; } }
                 }
-                if (ok) return new Point(x + t.w / 2, y + t.h / 2);
+                // 맞는 자리 근처의 여러 칸 중 가장 잘 맞는 칸을 고르기 (터치가 한쪽으로 치우치지 않게)
+                if (ok) { bestMiss = miss; bx = x; by = y; if (miss == 0) return new Point(x + t.w / 2, y + t.h / 2); }
+                else if (bestMiss != Integer.MAX_VALUE && (y > by + 2)) return new Point(bx + t.w / 2, by + t.h / 2);
             }
         }
-        return null;
+        return bestMiss != Integer.MAX_VALUE ? new Point(bx + t.w / 2, by + t.h / 2) : null;
     }
 }

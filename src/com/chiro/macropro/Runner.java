@@ -98,6 +98,7 @@ final class Runner implements Runnable {
         if (m.onlyPkg == null || m.onlyPkg.isEmpty()) return true;
         while (!m.onlyPkg.equals(h.fgPkg())) {
             now = "앱 기다리는 중";
+            if (Dbg.ON) android.util.Log.i("MPDBG", "앱 기다리는 중: " + m.onlyPkg + " 지금 " + h.fgPkg());
             if (!waitMs(300)) return false;
         }
         return true;
@@ -124,6 +125,7 @@ final class Runner implements Runnable {
             if (!appOk()) return false;
             if (++steps % 300 == 0 && !waitMs(1)) return false;
             now = (i + 1) + ". " + T.name(a.type);
+            if (Dbg.ON && depth == 0) android.util.Log.i("MPDBG", "▶ " + (i + 1) + "번 줄 " + T.name(a.type) + (a.label != null && !a.label.isEmpty() ? " [" + a.label + "]" : ""));
             if (depth == 0) { line = i + 1; h.step(this, i); }
 
             // 여러 손가락 동시 동작 (녹화로 생김)
@@ -277,12 +279,13 @@ final class Runner implements Runnable {
 
     private boolean doImage(Act a) {
         Finder.Tpl t = Finder.load(a.path);
-        if (t == null) return false;
+        if (t == null) { if (Dbg.ON) android.util.Log.i("MPDBG", "줄 " + line + " 그림 파일 없음: " + a.path); return false; }
         Point p = poll(a.timeout, s -> {
             Rect r = Finder.area(s, a.rx1, a.ry1, a.rx2, a.ry2);
             return Finder.findImage(s, t, r, a.thr, a.tol);
         });
         if (p != null && a.clickFound) clickAt(a, p);
+        if (Dbg.ON) android.util.Log.i("MPDBG", "줄 " + line + " 이미지 " + (a.path == null ? "" : new java.io.File(a.path).getName()) + " → " + (p == null ? "못 찾음" : p.x + "," + p.y + (a.clickFound ? " 터치" : "")));
         return p != null;
     }
 }
