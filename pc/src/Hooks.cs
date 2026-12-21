@@ -55,7 +55,11 @@ namespace KeyMacroPro
                 try
                 {
                     var k = (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(Native.KBDLLHOOKSTRUCT));
+#if TESTINJECT
+                    if (Key != null && k.vkCode == 0x77)   // 시험용 빌드: 다른 프로그램이 보낸 F8도 받기
+#else
                     if ((k.flags & Native.LLKHF_INJECTED) == 0 && Key != null)
+#endif
                     {
                         int msg = (int)w;
                         bool down = msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN;

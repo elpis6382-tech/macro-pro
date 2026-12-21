@@ -433,9 +433,9 @@ namespace KeyMacroPro
                     }
                     if (act == 2)
                     {
-                        string what = a.Type == T.Image ? "그림" : a.Type == T.Color ? "색" : a.Type == T.Window ? "창" : a.Type == T.Ocr ? "글자" : "조건";
-                        End(2, (i + 1) + "번 줄 「" + T.Name(a.Type) + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈춤", res == 0);
-                        eng.Note("「" + M.Name + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈췄어요 (" + (i + 1) + "번 줄 설정)");
+                        string what = a.Type == T.Image ? "그림을" : a.Type == T.Color ? "색을" : a.Type == T.Window ? "창을" : a.Type == T.Ocr ? "글자를" : "조건을";
+                        End(2, (i + 1) + "번 줄 「" + T.Name(a.Type) + "」: " + what + " " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈춤", res == 0);
+                        eng.Note("「" + M.Name + "」: " + what + " " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈췄어요 (" + (i + 1) + "번 줄 설정)");
                         return false;
                     }
                     if (act == 1)

@@ -65,6 +65,7 @@ namespace KeyMacroPro
             grid.Columns.Add("pass", "바퀴"); grid.Columns.Add("res", "결과");
             grid.Columns[0].FillWeight = 24; grid.Columns[1].FillWeight = 40; grid.Columns[2].FillWeight = 18; grid.Columns[3].FillWeight = 12; grid.Columns[4].FillWeight = 22;
             grid.Columns[3].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            grid.Columns[3].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight;
             foreach (DataGridViewColumn c in grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
             grid.SelectionChanged += (s, e) => ShowDetail();
             grid.CellDoubleClick += (s, e) => OpenShot();
@@ -127,7 +128,7 @@ namespace KeyMacroPro
         {
             var r = Cur;
             if (pic.Image != null) { var old = pic.Image; pic.Image = null; old.Dispose(); }
-            if (r == null) { detail.Text = "기록을 고르면 여기 나와요."; detail.ForeColor = Th.Sub; openShot.Visible = false; return; }
+            if (r == null) { detail.Text = "기록을 고르면 여기 나와요."; detail.ForeColor = Th.Sub; openShot.Visible = false; pic.Visible = false; return; }
             var lines = new List<string>();
             lines.Add((r.Kind == 1 ? "과녁 실행" : "매크로") + "  " + r.Name);
             lines.Add("시작 " + r.At + "  ·  " + RunLog.Dur(r.Sec));
@@ -137,7 +138,7 @@ namespace KeyMacroPro
             detail.ForeColor = Th.Text;
             string f = RunLog.ShotPath(r);
             bool has = f.Length > 0 && File.Exists(f);
-            openShot.Visible = has;
+            openShot.Visible = has; pic.Visible = has;
             if (has)
                 try { using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) pic.Image = new Bitmap(Image.FromStream(fs)); } catch { }
         }
