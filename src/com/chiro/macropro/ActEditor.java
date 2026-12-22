@@ -296,6 +296,26 @@ final class ActEditor {
                 timeout(); clickFound(); branches();
                 break;
             }
+            case T.OCR: {
+                EditText want = edit(act.text, "예: 보상 받기", v -> act.text = v.trim());
+                add(Ui.row(a, "찾을 글자", want));
+                if (!Ocr.lastLines.isEmpty()) {
+                    TextView pickLine = Ui.btn(a, "📋 읽은 글자에서 고르기", Ui.LINE);
+                    pickLine.setOnClickListener(v -> {
+                        String[] ls = Ocr.lastLines.toArray(new String[0]);
+                        new AlertDialog.Builder(a, Ui.dlgAlert()).setTitle("읽은 글자").setItems(ls, (d, w) -> want.setText(ls[w])).setNegativeButton("취소", null).show();
+                    });
+                    add(Ui.row(a, null, pickLine));
+                }
+                add(Ui.row(a, "비교 방법", spin(new String[]{"이 글자가 들어 있으면", "줄 전체가 똑같으면"}, Math.min(1, act.match), v -> act.match = v)));
+                region();
+                TextView test = Ui.btn(a, "📖 지금 화면에서 읽어보기", Ui.ACC);
+                test.setOnClickListener(v -> { for (Runnable r : commit) r.run(); a.testImage(act, () -> build()); });
+                add(Ui.row(a, null, test));
+                info("한국어와 영어를 읽어요. 띄어쓰기와 대소문자는 무시해요. 영역을 좁히면 더 빠르고 정확해요. 꾸민 글씨는 잘못 읽을 수 있으니 먼저 읽어보세요.");
+                timeout(); clickFound(); branches();
+                break;
+            }
             case T.LOOP:
                 add(Ui.row(a, "반복 횟수 (0 = 무한)", num(act.count, 0, 1000000, 1, 160, v -> act.count = v)));
                 info("「반복 시작」과 「반복 끝」 사이의 줄들을 이 횟수만큼 되풀이해요. 안에 또 반복을 넣어도 돼요.");

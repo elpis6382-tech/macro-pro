@@ -17,11 +17,11 @@ import java.util.List;
 final class T {
     static final String TAP = "tap", LONG = "long", SWIPE = "swipe", DELAY = "delay", COLOR = "color", IMAGE = "image",
             LOOP = "loop", LOOPEND = "loopend", LABEL = "label", GOTO = "goto", CALL = "call", STOP = "stop",
-            GLOBAL = "global", APP = "app", TEXT = "text", NOTIFY = "notify", COMMENT = "comment", PINCH = "pinch";
+            GLOBAL = "global", APP = "app", TEXT = "text", NOTIFY = "notify", COMMENT = "comment", PINCH = "pinch", OCR = "ocr";
 
     static final String[][] GROUPS = {
             {"터치", TAP, LONG, SWIPE},
-            {"대기·조건", DELAY, COLOR, IMAGE},
+            {"대기·조건", DELAY, COLOR, IMAGE, OCR},
             {"흐름", LOOP, LOOPEND, LABEL, GOTO, CALL, STOP},
             {"폰 기능", GLOBAL, APP, TEXT, NOTIFY, COMMENT},
     };
@@ -34,6 +34,7 @@ final class T {
             case DELAY: return "대기";
             case COLOR: return "색 찾기";
             case IMAGE: return "이미지 찾기";
+            case OCR: return "글자 찾기";
             case LOOP: return "반복 시작";
             case LOOPEND: return "반복 끝";
             case LABEL: return "라벨(표시)";
@@ -72,6 +73,7 @@ class Act {
     public boolean multi = false;
     public int start = 0;   // 동시 동작에서 늦게 시작 (ms)
     public boolean off = false;
+    public int match = 0;      // 글자 찾기: 0 들어 있으면 1 줄 전체가 똑같으면
     public String more = "";   // 그림 찾기: 더 넣은 그림들 (줄바꿈으로 나눔) — 이 중 하나라도 보이면 찾은 것
 
     // 그림 찾기에 쓰는 그림 전부 (첫 그림 + 더 넣은 그림)

@@ -4,3 +4,4 @@ jtest/cls/
 *.jks
 *.keystore
 pc/KeyMacroPRO.exe
+mlkit/jni/x86_64/

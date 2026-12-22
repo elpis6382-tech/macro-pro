@@ -72,6 +72,7 @@ public class Svc extends AccessibilityService implements Host {
         Crash.install(this);
         I = this;
         Dbg.install(this);
+        Ocr.reader = MlOcr::read;
         main = new Handler(Looper.getMainLooper());
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         Ui.init(this);
@@ -1707,7 +1708,7 @@ public class Svc extends AccessibilityService implements Host {
         bar.setBackground(Ui.roundStroke(Ui.BG, 26, Ui.TEXT));
         bar.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
         Ico ic = new Ico(this, "eye", true);
-        TextView t = Ui.text(this, "여기서 찾기 시험", 15, Ui.TEXT, true);
+        TextView t = Ui.text(this, T.OCR.equals(act.type) ? "여기서 읽어보기" : "여기서 찾기 시험", 15, Ui.TEXT, true);
         t.setPadding(Ui.dp(4), 0, Ui.dp(10), 0);
         TextView x = Ui.btn(this, "취소", Ui.PANEL);
         x.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(6));
@@ -1718,7 +1719,7 @@ public class Svc extends AccessibilityService implements Host {
         LinearLayout box = Ui.vbox(this);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.addView(bar, Ui.lp(-2, -2));
-        TextView hint = Ui.text(this, "그림을 찾을 화면을 띄운 다음 누르세요", 12, Ui.TEXT, true);
+        TextView hint = Ui.text(this, T.OCR.equals(act.type) ? "글자를 읽을 화면을 띄운 다음 누르세요" : "그림을 찾을 화면을 띄운 다음 누르세요", 12, Ui.TEXT, true);
         hint.setBackground(Ui.round((Ui.BG & 0x00FFFFFF) | 0xDD000000, 10));
         hint.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
         box.addView(hint, Ui.lpm(-2, -2, 0, 6, 0, 0));
@@ -1727,7 +1728,7 @@ public class Svc extends AccessibilityService implements Host {
         testBar = box;
         View.OnClickListener go = v -> {
             removeView(testBar); testBar = null;
-            toast("찾는 중…");
+            toast(T.OCR.equals(act.type) ? "읽는 중…" : "찾는 중…");
             new Thread(() -> {
                 try { Thread.sleep(300); } catch (InterruptedException ignored) { }
                 Shot s = shot(false);
@@ -1782,6 +1783,16 @@ public class Svc extends AccessibilityService implements Host {
     // 찾기는 오래 걸릴 수 있어서 따로 돌리고, 다 되면 화면에 그리기
     private void showTestResult(Act act, Shot s, Runnable done) {
         removeView(testView); removeView(testCard); testView = testCard = null;
+        if (T.OCR.equals(act.type)) {
+            new Thread(() -> {
+                long t0 = System.currentTimeMillis();
+                List<Ocr.Word> ws = Ocr.read(s, Finder.area(s, act.rx1, act.ry1, act.rx2, act.ry2));
+                String er = Ocr.err; long ms = System.currentTimeMillis() - t0;
+                Ocr.lastLines = Ocr.lines(ws);
+                main.post(() -> drawOcrResult(act, ws, er, ms, done));
+            }, "ocr").start();
+            return;
+        }
         new Thread(() -> {
             List<TestRes> res = evalTest(act, s);
             boolean anyFound = false; int top = 0;
@@ -1876,6 +1887,50 @@ public class Svc extends AccessibilityService implements Host {
         testCard = card;
         wm.addView(card, lp);
         if (Dbg.ON) android.util.Log.i("MPDBG", "시험 " + (anyFound ? "찾음" : "못 찾음") + " top=" + top + " other=" + other + " sug=" + sug + " ms=" + ms);
+    }
+
+    // 글자 읽어보기 결과: 읽은 글자마다 네모, 찾는 글자는 초록 네모
+    private void drawOcrResult(Act act, List<Ocr.Word> ws, String er, long ms, Runnable done) {
+        boolean asked = !Ocr.norm(act.text).isEmpty();
+        Rect hit = asked ? Ocr.match(ws, act.text, act.match) : null;
+        View marks = new View(this) {
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas c) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Ui.dp(1)); p.setColor(0xFFFF9800);
+                for (Ocr.Word w : ws) c.drawRect(w.r, p);
+                if (hit != null) { p.setStrokeWidth(Ui.dp(3)); p.setColor(0xFF2ECC71); c.drawRect(hit, p); }
+            }
+        };
+        testView = marks;
+        wm.addView(marks, fullLp(false));
+        LinearLayout card = Ui.vbox(this);
+        card.setBackground(Ui.roundStroke(Ui.BG, 16, Ui.TEXT));
+        card.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+        String head = er != null ? "✖ 글자를 못 읽었어요" : !asked ? "📖 이렇게 읽었어요" : hit != null ? "✔ 「" + act.text + "」 찾았어요" : "✖ 「" + act.text + "」 못 찾았어요";
+        card.addView(Ui.text(this, head, 16, er != null || (asked && hit == null) ? Ui.WARN : Ui.GOOD, true));
+        List<String> ls = Ocr.lines(ws);
+        String body = er != null ? er : ls.isEmpty() ? "읽은 글자가 없어요. 영역을 좁혀서 다시 해 보세요." : String.join("\n", ls);
+        TextView tx = Ui.text(this, body, 13, Ui.TEXT, false);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tx);
+        card.addView(sv, Ui.lpm(-1, ls.size() > 6 ? Ui.dp(120) : -2, 0, 4, 0, 0));
+        card.addView(Ui.text(this, "읽는 데 " + (ms < 1000 ? ms + "ms" : String.format(Locale.KOREA, "%.1f초", ms / 1000.0)) + " · 「닫기」 후 「읽은 글자에서 고르기」로 골라 넣을 수 있어요", 12, Ui.SUB, false), Ui.lpm(-1, -2, 0, 4, 0, 0));
+        LinearLayout btns = Ui.hbox(this);
+        btns.setGravity(Gravity.END);
+        TextView again = Ui.btn(this, "다시 읽기", Ui.LINE);
+        again.setOnClickListener(v -> { removeView(testView); removeView(testCard); testView = testCard = null; showTestBar(act, done); });
+        TextView close = Ui.btn(this, "닫기", Ui.PANEL);
+        close.setOnClickListener(v -> { removeView(testView); removeView(testCard); testView = testCard = null; setPanelVisible(true); done.run(); });
+        btns.addView(again, Ui.lpm(-2, -2, 0, 0, 6, 0));
+        btns.addView(close);
+        card.addView(btns, Ui.lpm(-1, -2, 0, 8, 0, 0));
+        boolean upper = hit != null && hit.centerY() < screenH() * 0.45;
+        WindowManager.LayoutParams lp = overlayLp(Math.min(screenW() - Ui.dp(16), Ui.dp(400)), -2, true);
+        lp.gravity = (hit == null || upper ? Gravity.BOTTOM : Gravity.TOP) | Gravity.CENTER_HORIZONTAL; lp.x = 0; lp.y = Ui.dp(24);
+        testCard = card;
+        wm.addView(card, lp);
+        if (Dbg.ON) android.util.Log.i("MPDBG", "읽기 " + ms + "ms err=" + er + " hit=" + hit + " " + String.join(" | ", ls));
     }
 
     // 2단계: 네모 칸 조절 (모서리 끌기 · 가운데 끌어 옮기기 · 돋보기)

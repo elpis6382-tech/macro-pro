@@ -170,6 +170,7 @@ final class Runner implements Runnable {
                 }
                 case T.COLOR: res = doColor(a) ? 1 : 0; if (stopped()) return false; break;
                 case T.IMAGE: res = doImage(a) ? 1 : 0; if (stopped()) return false; break;
+                case T.OCR: res = doOcr(a) ? 1 : 0; if (stopped()) return false; break;
                 case T.LOOP:
                     if (!loops.isEmpty() && loops.peek()[0] == i) loops.pop();
                     loops.push(new int[]{i, a.count <= 0 ? -1 : a.count});
@@ -221,8 +222,8 @@ final class Runner implements Runnable {
                     else failCnt.put(a, c);
                 }
                 if (act == 2) {
-                    String what = T.IMAGE.equals(a.type) ? "그림" : "색";
-                    end(2, (i + 1) + "번 줄 「" + T.name(a.type) + "」: " + what + "을 " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈춤", res == 0);
+                    String what = T.IMAGE.equals(a.type) ? "그림을" : T.OCR.equals(a.type) ? "글자를" : "색을";
+                    end(2, (i + 1) + "번 줄 「" + T.name(a.type) + "」: " + what + " " + (res == 1 ? "찾아서" : "못 찾아서") + cnt + " 멈춤", res == 0);
                     return false;
                 }
                 if (act == 1) { Integer j = labels.get(lb); if (j != null) i = j; }
@@ -279,6 +280,15 @@ final class Runner implements Runnable {
             return Finder.near(s.at(a.x, a.y), a.rgb, a.tol) ? new Point(a.x, a.y) : null;
         });
         if (p != null && a.clickFound) clickAt(a, p);
+        return p != null;
+    }
+
+    private boolean ocrWarned;
+    private boolean doOcr(Act a) {
+        Point p = poll(a.timeout, s -> Ocr.find(s, Finder.area(s, a.rx1, a.ry1, a.rx2, a.ry2), a.text, a.match));
+        if (Ocr.err != null && !ocrWarned) { ocrWarned = true; h.notifyUser("글자 찾기 오류: " + Ocr.err, false); }
+        if (p != null && a.clickFound) clickAt(a, p);
+        if (Dbg.ON) android.util.Log.i("MPDBG", "줄 " + line + " 글자 " + a.text + " → " + (p == null ? "못 찾음" : p.x + "," + p.y));
         return p != null;
     }
 

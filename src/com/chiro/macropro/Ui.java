@@ -280,6 +280,7 @@ final class Desc {
                 if (k > 1) n += " 외 " + (k - 1) + "장 (하나라도)";
                 return n + " · " + a.thr + "%" + (a.hasRegion() ? " (영역)" : " (전체 화면)") + (a.clickFound ? " · 찾으면 터치" : "") + wait(a) + branch(a);
             }
+            case T.OCR: return "\"" + a.text + "\" 글자" + (a.match == 1 ? " (줄 전체가 똑같이)" : "") + (a.hasRegion() ? " (영역)" : " (전체 화면)") + (a.clickFound ? " · 찾으면 터치" : "") + wait(a) + branch(a);
             case T.LOOP: return a.count <= 0 ? "무한 반복 ↓" : a.count + "번 반복 ↓";
             case T.LOOPEND: return "↑ 반복 시작으로";
             case T.LABEL: return "【" + a.label + "】";

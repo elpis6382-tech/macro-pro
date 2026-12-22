@@ -466,7 +466,7 @@ public class MainActivity extends Activity {
             if (T.LOOPEND.equals(a.type) && depth > 0) depth--;
             if (!a.off && T.DELAY.equals(a.type)) total += a.ms;
             LinearLayout row = Ui.hbox(this);
-            row.setBackground(Ui.round(i % 2 == 0 ? Ui.PANEL2 : 0xFF1F2333, 10));
+            row.setBackground(Ui.round(i % 2 == 0 ? Ui.PANEL2 : Ui.BG, 10));
             row.setPadding(Ui.dp(8 + depth * 14), Ui.dp(8), Ui.dp(4), Ui.dp(8));
             TextView n = Ui.text(this, String.valueOf(i + 1), 12, Ui.SUB, false);
             n.setGravity(Gravity.CENTER);
@@ -573,6 +573,7 @@ public class MainActivity extends Activity {
             case T.SWIPE: a.ms = 300; a.y = hh * 3 / 4; break;
             case T.DELAY: a.ms = 1000; break;
             case T.IMAGE: a.tol = 25; a.timeout = 3000; a.clickFound = true; break;
+            case T.OCR: a.timeout = 3000; a.clickFound = true; break;
             case T.COLOR: a.timeout = 0; break;
             case T.LOOP: a.count = 3; break;
             case T.LABEL: a.label = "처음"; break;
@@ -1374,6 +1375,7 @@ public class MainActivity extends Activity {
                 {"횟수 조건", "색·이미지 찾기의 「찾은 횟수」 「못 찾은 횟수」로 10번째 찾으면 멈추기, 3번 연속 못 찾으면 처음으로 같은 걸 만들어요."},
                 {"실행 기록", "메인의 「실행 기록」에서 언제 몇 바퀴 돌았는지, 걸린 시간, 왜 멈췄는지 봐요. 조건 때문에 멈추면 그 순간 화면도 남아요."},
                 {"그림 찾기 시험", "그림 찾기 줄을 열고 「🔍 지금 화면에서 찾기 시험」을 누르면, 띄운 화면에서 몇 % 맞는지와 찾은 자리를 보여 줘요. 못 찾으면 몇 %로 낮추면 되는지도 알려 줘요."},
+                {"글자 찾기", "동작 추가에서 「글자 찾기」를 고르고 「보상 받기」처럼 화면에 보이는 글자를 적으면, 그 글자를 찾아 눌러요. 「지금 화면에서 읽어보기」로 어떻게 읽히는지 먼저 확인하세요. 글자는 폰 안에서 읽고, 화면은 밖으로 보내지 않아요."},
                 {"그림 여러 장", "그림 찾기 한 줄에 그림을 여러 장 넣으면 그중 하나라도 보일 때 찾은 걸로 해요. 앞 그림부터 찾아요."},
                 {"멈추면 알림", "[설정]의 「멈추면 알림」을 켜 두면 매크로가 조건이나 문제로 멈출 때 진동과 알림으로 알려 줘요. 알림을 누르면 실행 기록이 열려요."},
                 {"알아 두기", "· 온라인 게임은 자동 터치를 감지해서 계정을 정지할 수 있어요. 혼자 하는 게임이나 반복 작업에 쓰세요.\n· 화면을 돌리면 좌표가 달라져요.\n· 접근성 권한이 풀리면 [권한 · 앱 정보]에서 다시 켜 주세요."},
