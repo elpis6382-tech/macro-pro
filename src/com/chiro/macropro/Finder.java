@@ -6,7 +6,10 @@ import android.graphics.Point;
 import android.graphics.Rect;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 
 // 화면 한 장
 final class Shot {
@@ -135,5 +138,66 @@ final class Finder {
             }
         }
         return bestMiss != Integer.MAX_VALUE ? new Point(bx + t.w / 2, by + t.h / 2) : null;
+    }
+
+    // ---- 시험용: 설정과 상관없이 가장 비슷한 자리와 몇 % 맞는지 ----
+    static final class Best { int x, y, pct = 0, other = 0; Point center() { return new Point(x, y); } }
+
+    private static final int[][] OFFS;
+    static {
+        List<int[]> l = new ArrayList<>();
+        for (int oy = -2; oy <= 2; oy++) for (int ox = -2; ox <= 2; ox++) l.add(new int[]{ox, oy});
+        Collections.sort(l, (a, b) -> (a[0] * a[0] + a[1] * a[1]) - (b[0] * b[0] + b[1] * b[1]));
+        OFFS = l.toArray(new int[0][]);
+    }
+
+    static Best best(Shot s, Tpl t, Rect r, int tol) {
+        if (t == null || t.c.length == 0) return null;
+        int n = t.c.length, sn = t.sample.length;
+        int maxY = r.bottom - t.h, maxX = r.right - t.w;
+        if (maxY < r.top || maxX < r.left) return null;
+        int[] px = s.px; int W = s.w, H = s.h;
+        // 1단계: 견본 점으로 서로 떨어진 후보 40곳 고르기
+        final int K = 40;
+        int[] cm = new int[K], cx = new int[K], cy = new int[K]; int cn = 0, worst = sn + 1;
+        for (int y = r.top; y <= maxY; y++) {
+            for (int x = r.left; x <= maxX; x++) {
+                int lim = cn < K ? sn : worst - 1;
+                int miss = 0; boolean ok = true;
+                for (int k = 0; k < sn; k++) {
+                    int i = t.sample[k];
+                    if (!near(px[(y + t.dy[i]) * W + x + t.dx[i]], t.c[i], tol)) { if (++miss > lim) { ok = false; break; } }
+                }
+                if (!ok) continue;
+                int same = -1;
+                for (int i = 0; i < cn; i++) if (Math.abs(cx[i] - x) <= 3 && Math.abs(cy[i] - y) <= 3) { same = i; break; }
+                if (same >= 0) { if (miss < cm[same]) { cm[same] = miss; cx[same] = x; cy[same] = y; } }
+                else if (cn < K) { cm[cn] = miss; cx[cn] = x; cy[cn] = y; cn++; }
+                else { int wi = 0; for (int i = 1; i < K; i++) if (cm[i] > cm[wi]) wi = i; cm[wi] = miss; cx[wi] = x; cy[wi] = y; }
+                if (cn == K) { worst = 0; for (int i = 0; i < K; i++) worst = Math.max(worst, cm[i]); }
+            }
+        }
+        if (cn == 0) return null;
+        // 2단계: 후보마다 ±2칸까지 전체 점으로 (1픽셀 어긋남 허용) 점수 매기기
+        int[] score = new int[cn], sx = new int[cn], sy = new int[cn];
+        for (int c = 0; c < cn; c++) {
+            int bm = Integer.MAX_VALUE;
+            // 가까운 칸부터 보고, 점수가 같으면 가까운 칸을 고름 (1픽셀 어긋남 허용 때문에 옆 칸도 같은 점수가 나옴)
+            for (int[] o : OFFS) {
+                int ox = o[0], oy = o[1];
+                int x = cx[c] + ox, y = cy[c] + oy;
+                if (x < r.left || y < r.top || x > maxX || y > maxY) continue;
+                int miss = 0;
+                for (int i = 0; i < n; i++) if (!nearAround(px, W, H, x + t.dx[i], y + t.dy[i], t.c[i], tol)) { if (++miss >= bm) break; }
+                if (miss < bm) { bm = miss; sx[c] = x; sy[c] = y; }
+            }
+            score[c] = bm == Integer.MAX_VALUE ? 0 : (int) ((long) (n - bm) * 100 / n);
+        }
+        int bi = 0; for (int c = 1; c < cn; c++) if (score[c] > score[bi]) bi = c;
+        Best b = new Best();
+        b.pct = score[bi]; b.x = sx[bi] + t.w / 2; b.y = sy[bi] + t.h / 2;
+        // 겹치지 않는 다른 곳 중 가장 비슷한 점수 (일치율을 얼마로 해야 헷갈리지 않는지 보려고)
+        for (int c = 0; c < cn; c++) if (c != bi && (Math.abs(sx[c] - sx[bi]) >= t.w / 2 || Math.abs(sy[c] - sy[bi]) >= t.h / 2)) b.other = Math.max(b.other, score[c]);
+        return b;
     }
 }

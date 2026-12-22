@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
         go(pg != null ? pg : "home");
         showCrash();
         handleIntent(getIntent());
+        if (Store.s.notifyEnd > 0 && !Store.s.notifAsked) h.postDelayed(() -> askNotif(false), 800);
         int nowH = (int) (System.currentTimeMillis() / 3600000L);
         if (Store.s.autoUpdate && nowH - Store.s.lastUpdateCheck >= 12) h.postDelayed(() -> Updater.check(this, false), 1500);
     }
@@ -641,6 +642,22 @@ public class MainActivity extends Activity {
         if (!need()) return;
         moveTaskToBack(true);
         h.postDelayed(() -> { Svc s = Svc.I; if (s != null) s.crop(false, (p, r) -> { cb.accept(r); s.openApp(); }); }, 300);
+    }
+
+    // 멈추면 알림을 띄우려면 안드로이드 13부터 알림 권한이 필요
+    void askNotif(boolean always) {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        if (!always && Store.s.notifAsked) return;
+        Store.s.notifAsked = true; Store.save();
+        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+    }
+
+    // 그림 찾기 시험: 앱을 내리고 그 화면에서 몇 % 맞는지 보여 준 뒤 다시 돌아오기
+    void testImage(Act act, Runnable after) {
+        if (!need()) return;
+        moveTaskToBack(true);
+        h.postDelayed(() -> { Svc s = Svc.I; if (s != null) s.testFind(act, () -> { s.openApp(); h.postDelayed(after, 250); }); }, 300);
     }
 
     void cropImage(Consumer<String> cb) {
@@ -1286,7 +1303,13 @@ public class MainActivity extends Activity {
         c.addView(switchRow("도구 막대 보이기", "메인 화면의 「시작」과 같아요", panel));
         Switch keep = Ui.sw(this, st.keepOn);
         keep.setOnCheckedChangeListener((v, b) -> { st.keepOn = b; Store.save(); });
-        c.addView(switchRow("실행 중 화면 켜 두기", "매크로·연타 중에는 화면이 안 꺼져요", keep));
+        c.addView(switchRow("실행 중 화면 켜 두기", "매크로·과녁·녹화 중에는 화면이 안 꺼져요 (도구 막대를 숨겨도)", keep));
+        Spinner ne = Ui.spinner(this, new String[]{"끔", "조건·문제로 멈출 때", "끝날 때도 알림"}, Math.max(0, Math.min(2, st.notifyEnd)));
+        ne.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { if (pos != st.notifyEnd) { st.notifyEnd = pos; Store.save(); if (pos > 0) askNotif(true); } }
+            public void onNothingSelected(AdapterView<?> p) { }
+        });
+        c.addView(Ui.row(this, "멈추면 알림 (진동 + 알림, 누르면 실행 기록)", ne), Ui.lpm(-1, -2, 0, 6, 0, 6));
         Switch watch = Ui.sw(this, st.watch);
         watch.setOnCheckedChangeListener((v, b) -> { st.watch = b; Store.save(); });
         c.addView(switchRow("자동 시작 감시", "예약 시각·색·그림 조건으로 매크로를 저절로 시작", watch));
@@ -1350,6 +1373,9 @@ public class MainActivity extends Activity {
                 {"고급 매크로", "색 찾기 · 이미지 찾기 · 조건 분기 · 반복 · 녹화 · 예약 시작 · 앱 실행 · 글자 입력이 필요할 때 써요. 목록의 ▶로 실행하고, 도구 막대의 ■로 멈춰요."},
                 {"횟수 조건", "색·이미지 찾기의 「찾은 횟수」 「못 찾은 횟수」로 10번째 찾으면 멈추기, 3번 연속 못 찾으면 처음으로 같은 걸 만들어요."},
                 {"실행 기록", "메인의 「실행 기록」에서 언제 몇 바퀴 돌았는지, 걸린 시간, 왜 멈췄는지 봐요. 조건 때문에 멈추면 그 순간 화면도 남아요."},
+                {"그림 찾기 시험", "그림 찾기 줄을 열고 「🔍 지금 화면에서 찾기 시험」을 누르면, 띄운 화면에서 몇 % 맞는지와 찾은 자리를 보여 줘요. 못 찾으면 몇 %로 낮추면 되는지도 알려 줘요."},
+                {"그림 여러 장", "그림 찾기 한 줄에 그림을 여러 장 넣으면 그중 하나라도 보일 때 찾은 걸로 해요. 앞 그림부터 찾아요."},
+                {"멈추면 알림", "[설정]의 「멈추면 알림」을 켜 두면 매크로가 조건이나 문제로 멈출 때 진동과 알림으로 알려 줘요. 알림을 누르면 실행 기록이 열려요."},
                 {"알아 두기", "· 온라인 게임은 자동 터치를 감지해서 계정을 정지할 수 있어요. 혼자 하는 게임이나 반복 작업에 쓰세요.\n· 화면을 돌리면 좌표가 달라져요.\n· 접근성 권한이 풀리면 [권한 · 앱 정보]에서 다시 켜 주세요."},
         };
         for (String[] s : sec) {

@@ -122,6 +122,67 @@ final class ActEditor {
         commit.add(() -> set.accept(new int[]{nx.get(), ny.get()}));
     }
 
+    // 그림 찾기: 그림 여러 장 (이 중 하나라도 보이면 찾은 것)
+    void imageList() {
+        List<String> imgs = act.imgs();
+        LinearLayout strip = Ui.hbox(a);
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(a);
+        hs.addView(strip);
+        for (int i = 0; i < imgs.size(); i++) {
+            final int idx = i;
+            String path = imgs.get(i);
+            LinearLayout cell = Ui.vbox(a);
+            cell.setBackground(Ui.round(Ui.PANEL2, 8));
+            cell.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+            ImageView pv = new ImageView(a);
+            pv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            if (new File(path).exists()) pv.setImageBitmap(BitmapFactory.decodeFile(path));
+            cell.addView(pv, Ui.lp(Ui.dp(92), Ui.dp(72)));
+            TextView n = Ui.text(a, (idx + 1) + (new File(path).exists() ? "" : " (파일 없음)"), 12, Ui.SUB, true);
+            n.setGravity(android.view.Gravity.CENTER);
+            cell.addView(n, Ui.lp(-1, -2));
+            cell.setOnClickListener(v -> {
+                List<String> opts = new ArrayList<>();
+                if (idx > 0) opts.add("맨 앞으로 (먼저 찾기)");
+                opts.add("이 그림 빼기");
+                new AlertDialog.Builder(a, Ui.dlgAlert()).setTitle((idx + 1) + "번째 그림")
+                        .setItems(opts.toArray(new String[0]), (d, w) -> {
+                            for (Runnable r : commit) r.run();
+                            List<String> l = act.imgs();
+                            String o = opts.get(w);
+                            if (o.startsWith("맨 앞")) { l.remove(idx); l.add(0, path); }
+                            else l.remove(idx);
+                            act.setImgs(l); build();
+                        }).setNegativeButton("취소", null).show();
+            });
+            strip.addView(cell, Ui.lpm(-2, -2, 0, 0, 6, 0));
+        }
+        add(Ui.row(a, imgs.isEmpty() ? "찾을 그림" : "찾을 그림 " + imgs.size() + "장", Ui.text(a, imgs.isEmpty() ? "아직 없어요" : imgs.size() > 1 ? "이 중 하나라도 보이면 찾음" : fileName(act.path), 13, Ui.TEXT, true)));
+        if (!imgs.isEmpty()) body.addView(hs, Ui.lpm(-1, -2, 0, 4, 0, 4));
+        Consumer<String> addImg = p -> {
+            if (p == null || p.isEmpty()) return;
+            for (Runnable r : commit) r.run();
+            List<String> l = act.imgs();
+            if (!l.contains(p)) l.add(p);
+            act.setImgs(l); build();
+        };
+        TextView cut = Ui.btn(a, imgs.isEmpty() ? "✂ 화면에서 자르기" : "✂ 한 장 더 자르기", Ui.ACC);
+        cut.setOnClickListener(v -> a.cropImage(addImg));
+        TextView choose = Ui.btn(a, imgs.isEmpty() ? "📁 저장된 그림" : "📁 저장된 그림 더하기", Ui.LINE);
+        choose.setOnClickListener(v -> {
+            File[] fs = Store.imageDir().listFiles((d, nm) -> nm.endsWith(".png"));
+            if (fs == null || fs.length == 0) { Toast.makeText(a, "저장된 그림이 없어요", Toast.LENGTH_SHORT).show(); return; }
+            List<File> l = new ArrayList<>(); Collections.addAll(l, fs);
+            Collections.sort(l, (p, q) -> Long.compare(q.lastModified(), p.lastModified()));
+            String[] ns = new String[l.size()];
+            for (int i = 0; i < ns.length; i++) ns[i] = l.get(i).getName();
+            new AlertDialog.Builder(a, Ui.dlgAlert()).setTitle("그림 고르기")
+                    .setItems(ns, (d, w) -> addImg.accept(l.get(w).getAbsolutePath())).setNegativeButton("취소", null).show();
+        });
+        add(Ui.row(a, null, cut, choose));
+        if (imgs.size() == 1) info("그림을 여러 장 넣으면 그중 하나라도 보일 때 찾은 걸로 해요. (앞 그림부터 찾아요)");
+    }
+
     void region() {
         TextView lab = Ui.text(a, regText(), 14, Ui.TEXT, true);
         TextView pick = Ui.btn(a, "▭ 영역 고르기", Ui.LINE), all = Ui.btn(a, "전체 화면", Ui.LINE);
@@ -219,37 +280,19 @@ final class ActEditor {
                 break;
             }
             case T.IMAGE: {
-                ImageView pv = new ImageView(a);
-                pv.setBackground(Ui.round(Ui.PANEL2, 8));
-                pv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                pv.setAdjustViewBounds(true);
-                TextView pathL = Ui.text(a, fileName(act.path), 13, Ui.TEXT, true);
-                Runnable load = () -> {
-                    pathL.setText(fileName(act.path));
-                    if (act.path != null && new File(act.path).exists()) pv.setImageBitmap(BitmapFactory.decodeFile(act.path));
-                    else pv.setImageDrawable(null);
-                };
-                TextView cut = Ui.btn(a, "✂ 화면에서 자르기", Ui.ACC);
-                cut.setOnClickListener(v -> a.cropImage(p -> { if (p != null) { act.path = p; load.run(); } }));
-                TextView choose = Ui.btn(a, "📁 저장된 그림", Ui.LINE);
-                choose.setOnClickListener(v -> {
-                    File[] fs = Store.imageDir().listFiles((d, n) -> n.endsWith(".png"));
-                    if (fs == null || fs.length == 0) { Toast.makeText(a, "저장된 그림이 없어요", Toast.LENGTH_SHORT).show(); return; }
-                    List<File> l = new ArrayList<>(); Collections.addAll(l, fs);
-                    Collections.sort(l, (p, q) -> Long.compare(q.lastModified(), p.lastModified()));
-                    String[] ns = new String[l.size()];
-                    for (int i = 0; i < ns.length; i++) ns[i] = l.get(i).getName();
-                    new AlertDialog.Builder(a, Ui.dlgAlert()).setTitle("그림 고르기")
-                            .setItems(ns, (d, w) -> { act.path = l.get(w).getAbsolutePath(); load.run(); }).setNegativeButton("취소", null).show();
-                });
-                add(Ui.row(a, "찾을 그림", pathL));
-                add(Ui.row(a, null, cut, choose));
-                body.addView(pv, Ui.lpm(-1, Ui.dp(120), 0, 4, 0, 4));
-                load.run();
+                imageList();
                 add(Ui.row(a, "일치율 % (낮추면 덜 비슷해도 찾음)", num(act.thr, 50, 100, 1, 150, v -> act.thr = v)));
                 add(Ui.row(a, "색 오차 (밝기가 조금 달라도 찾게)", num(act.tol, 0, 120, 1, 150, v -> act.tol = v)));
                 region();
                 info("영역을 좁히면 훨씬 빨리 찾아요.");
+                TextView test = Ui.btn(a, "🔍 지금 화면에서 찾기 시험", Ui.ACC);
+                test.setOnClickListener(v -> {
+                    for (Runnable r : commit) r.run();
+                    if (act.imgs().isEmpty()) { Toast.makeText(a, "먼저 찾을 그림을 넣어 주세요", Toast.LENGTH_SHORT).show(); return; }
+                    a.testImage(act, () -> build());
+                });
+                add(Ui.row(a, null, test));
+                info("게임 화면에서 이 그림이 몇 % 맞는지, 어디서 찾는지 보여 줘요. 일치율을 몇으로 할지 정할 때 쓰세요.");
                 timeout(); clickFound(); branches();
                 break;
             }

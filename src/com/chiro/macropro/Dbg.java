@@ -38,6 +38,11 @@ final class Dbg {
                 if ("set".equals(op)) { final int ix = i.getIntExtra("idx", 0), ln = i.getIntExtra("line", -1), v = i.getIntExtra("val", 0); final String fld = i.getStringExtra("f"); svc.main.post(() -> { Act a = Store.macros.get(ix).acts.get(ln - 1);
                     if ("failDo".equals(fld)) a.failDo = v; else if ("timeout".equals(fld)) a.timeout = v; else if ("okDo".equals(fld)) a.okDo = v; else if ("thr".equals(fld)) a.thr = v;
                     Log.i("MPDBG", "set " + ln + " " + fld + "=" + v); Store.save(); }); return; }
+                if ("test".equals(op)) { final int ix = i.getIntExtra("idx", 0), ln = i.getIntExtra("line", 1); svc.main.post(() -> { Act a = Store.macros.get(ix).acts.get(ln - 1).copy(); svc.testFind(a, () -> Log.i("MPDBG", "test done thr=" + a.thr)); }); return; }
+                if ("testgo".equals(op)) { svc.main.post(() -> { if (svc.testBar != null) svc.testBar.findViewWithTag("go").performClick(); }); return; }
+                if ("alert".equals(op)) { svc.alertEnd("「시험」 조건 때문에 멈췄어요", "3번 줄 그림을 못 찾음 · 1분 2초 · 5회"); return; }
+                if ("awake".equals(op)) { svc.main.post(() -> Log.i("MPDBG", "awake=" + svc.awakeOn() + " running=" + svc.running())); return; }
+                if ("more".equals(op)) { final int ix = i.getIntExtra("idx", 0), ln = i.getIntExtra("line", 1); final String add = i.getStringExtra("add"); svc.main.post(() -> { Act a = Store.macros.get(ix).acts.get(ln - 1); java.util.List<String> l = a.imgs(); if (add == null || add.isEmpty()) { while (l.size() > 1) l.remove(1); } else l.add(1, new File(Store.imageDir(), add).getAbsolutePath()); a.setImgs(l); Store.save(); Log.i("MPDBG", "more " + a.imgs()); }); return; }
                 if ("rec".equals(op)) { svc.main.post(svc::startRecordTargets); return; }
                 if ("recstop".equals(op)) { svc.main.post(() -> { try { svc.cancelRecord(); } catch (Throwable t) { Log.e("MPDBG", "recstop", t); } }); return; }
                 if ("rm".equals(op) && img != null && img.startsWith("img_")) { boolean ok = new File(Store.imageDir(), img).delete(); Log.i("MPDBG", "rm " + img + " " + ok); return; }

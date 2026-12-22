@@ -45,7 +45,7 @@ final class Backup {
                 if (!withImages) continue;
                 List<String> paths = new ArrayList<>();
                 if (m.trig == 3) paths.add(m.tpath);
-                for (Act a : m.acts) if (T.IMAGE.equals(a.type)) paths.add(a.path);
+                for (Act a : m.acts) if (T.IMAGE.equals(a.type)) paths.addAll(a.imgs());
                 for (String p : paths) {
                     if (p == null || p.isEmpty() || files.containsKey(name(p))) continue;
                     File f = new File(p);
@@ -96,7 +96,11 @@ final class Backup {
             else if (j.has("acts")) r.macros.add(Store.macroFrom(j));
             for (Macro m : r.macros) {
                 if (m.trig == 3) m.tpath = fix(m.tpath, renamed, imageDir);
-                for (Act a : m.acts) if (T.IMAGE.equals(a.type)) a.path = fix(a.path, renamed, imageDir);
+                for (Act a : m.acts) if (T.IMAGE.equals(a.type)) {
+                    List<String> l = new ArrayList<>();
+                    for (String x : a.imgs()) l.add(fix(x, renamed, imageDir));
+                    a.setImgs(l);
+                }
             }
         } catch (Exception ignored) { }
         return r;

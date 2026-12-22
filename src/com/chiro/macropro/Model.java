@@ -72,6 +72,21 @@ class Act {
     public boolean multi = false;
     public int start = 0;   // 동시 동작에서 늦게 시작 (ms)
     public boolean off = false;
+    public String more = "";   // 그림 찾기: 더 넣은 그림들 (줄바꿈으로 나눔) — 이 중 하나라도 보이면 찾은 것
+
+    // 그림 찾기에 쓰는 그림 전부 (첫 그림 + 더 넣은 그림)
+    java.util.List<String> imgs() {
+        java.util.List<String> l = new java.util.ArrayList<>();
+        if (path != null && !path.isEmpty()) l.add(path);
+        if (more != null) for (String x : more.split("\n")) { x = x.trim(); if (!x.isEmpty() && !l.contains(x)) l.add(x); }
+        return l;
+    }
+    void setImgs(java.util.List<String> l) {
+        path = l.isEmpty() ? "" : l.get(0);
+        StringBuilder b = new StringBuilder();
+        for (int i = 1; i < l.size(); i++) { if (b.length() > 0) b.append('\n'); b.append(l.get(i)); }
+        more = b.toString();
+    }
 
     Act copy() { return (Act) Store.fromJson(new Act(), Store.toJson(this)); }
     boolean hasRegion() { return rx1 >= 0 && rx2 > rx1 && ry2 > ry1; }
@@ -116,6 +131,8 @@ class Settings {
     public int lastUpdateCheck = 0;
     public boolean logRuns = true;   // 실행 기록 남기기
     public boolean appOnlyShot = true; // 그림·색 찾을 때 이 앱의 막대·과녁은 빼고 찍기 (안드로이드 14+)
+    public int notifyEnd = 1;         // 멈추면 알림: 0 끔 · 1 조건·문제로 멈출 때 · 2 끝날 때도
+    public boolean notifAsked = false; // 알림 권한 한 번 물어봤는지
 }
 
 final class Store {

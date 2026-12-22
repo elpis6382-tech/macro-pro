@@ -276,6 +276,8 @@ final class Desc {
             case T.COLOR: return hex(a.rgb) + (a.hasRegion() ? " 영역에서 찾기" : " · " + pos(a.x, a.y)) + (a.clickFound ? " · 찾으면 터치" : "") + wait(a) + branch(a);
             case T.IMAGE: {
                 String n = a.path == null ? "" : a.path.substring(a.path.lastIndexOf('/') + 1);
+                int k = a.imgs().size();
+                if (k > 1) n += " 외 " + (k - 1) + "장 (하나라도)";
                 return n + " · " + a.thr + "%" + (a.hasRegion() ? " (영역)" : " (전체 화면)") + (a.clickFound ? " · 찾으면 터치" : "") + wait(a) + branch(a);
             }
             case T.LOOP: return a.count <= 0 ? "무한 반복 ↓" : a.count + "번 반복 ↓";

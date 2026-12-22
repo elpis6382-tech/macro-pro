@@ -43,6 +43,9 @@ final class Runner implements Runnable {
     private final HashMap<Act, Integer> okCnt = new HashMap<>(), failCnt = new HashMap<>();
 
     Runner(Host h, Macro m) { this.h = h; this.m = m; }
+    volatile long startedAt, endedAt;
+    int result() { return resKind; }          // 0 끝까지 1 직접 멈춤 2 조건으로 멈춤 3 문제
+    String resultText() { return resDetail; }
 
     private void end(int kind, String detail, boolean shot) {
         if (resKind >= 0) return;
@@ -64,6 +67,7 @@ final class Runner implements Runnable {
 
     @Override public void run() {
         long started = System.currentTimeMillis();
+        startedAt = started;
         try {
             while (!stopped()) {
                 pass++;
@@ -89,6 +93,7 @@ final class Runner implements Runnable {
                     RunLog.add(r);
                 }
             } catch (Throwable ignored) { }
+            endedAt = System.currentTimeMillis();
             alive = false;
             h.finished(this);
         }
@@ -278,14 +283,22 @@ final class Runner implements Runnable {
     }
 
     private boolean doImage(Act a) {
-        Finder.Tpl t = Finder.load(a.path);
-        if (t == null) { if (Dbg.ON) android.util.Log.i("MPDBG", "줄 " + line + " 그림 파일 없음: " + a.path); return false; }
+        // 그림을 여러 장 넣었으면 앞 그림부터 찾아서 하나라도 보이면 찾은 것
+        java.util.List<String> ps = a.imgs();
+        java.util.List<Finder.Tpl> ts = new java.util.ArrayList<>();
+        for (String p : ps) { Finder.Tpl t = Finder.load(p); if (t != null) ts.add(t); }
+        if (ts.isEmpty()) { if (Dbg.ON) android.util.Log.i("MPDBG", "줄 " + line + " 그림 파일 없음: " + a.path); return false; }
+        final int[] which = {-1};
         Point p = poll(a.timeout, s -> {
             Rect r = Finder.area(s, a.rx1, a.ry1, a.rx2, a.ry2);
-            return Finder.findImage(s, t, r, a.thr, a.tol);
+            for (int i = 0; i < ts.size(); i++) {
+                Point q = Finder.findImage(s, ts.get(i), r, a.thr, a.tol);
+                if (q != null) { which[0] = i; return q; }
+            }
+            return null;
         });
         if (p != null && a.clickFound) clickAt(a, p);
-        if (Dbg.ON) android.util.Log.i("MPDBG", "줄 " + line + " 이미지 " + (a.path == null ? "" : new java.io.File(a.path).getName()) + " → " + (p == null ? "못 찾음" : p.x + "," + p.y + (a.clickFound ? " 터치" : "")));
+        if (Dbg.ON) android.util.Log.i("MPDBG", "줄 " + line + " 이미지 " + ts.size() + "장 → " + (p == null ? "못 찾음" : (which[0] + 1) + "번째 그림 " + p.x + "," + p.y + (a.clickFound ? " 터치" : "")));
         return p != null;
     }
 }

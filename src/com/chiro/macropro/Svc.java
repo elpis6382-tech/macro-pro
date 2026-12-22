@@ -12,6 +12,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Point;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -114,7 +115,7 @@ public class Svc extends AccessibilityService implements Host {
 
     @Override public void onDestroy() { I = null; removeAll(); super.onDestroy(); }
 
-    void changed() { Runnable r = onChange; if (r != null) main.post(r); }
+    void changed() { main.post(this::syncAwake); Runnable r = onChange; if (r != null) main.post(r); }
     void toast(String s) { main.post(() -> Toast.makeText(this, s, Toast.LENGTH_SHORT).show()); }
 
     // ===================== 입력 =====================
@@ -222,6 +223,64 @@ public class Svc extends AccessibilityService implements Host {
 
     @Override public void finished(Runner r) {
         main.post(() -> { if (runner == r) runner = null; if (panel != null) buildBar(); changed(); });
+        int k = r.result();
+        if (k == 2 || k == 3 || (k == 0 && Store.s.notifyEnd == 2)) {
+            if (Store.s.notifyEnd <= 0) return;
+            String head = k == 0 ? "끝까지 다 돌았어요" : k == 2 ? "조건 때문에 멈췄어요" : "문제가 생겨 멈췄어요";
+            String d = r.resultText() == null ? "" : r.resultText().split("\n")[0];
+            long el = Math.max(0, r.endedAt - r.startedAt);
+            alertEnd("「" + r.m.name + "」 " + head, (d.isEmpty() ? "" : d + " · ") + RunLog.dur((int) Math.min(Integer.MAX_VALUE, el)) + " · " + r.pass + "회");
+        }
+    }
+
+    // ===================== 멈추면 알림 =====================
+    static final String CH_END = "end";
+    private int notifId = 100;
+    void alertEnd(String title, String text) {
+        notifyUser(null, true);
+        boolean sent = false;
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm.getNotificationChannel(CH_END) == null) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(CH_END, "매크로가 멈췄을 때", android.app.NotificationManager.IMPORTANCE_HIGH);
+                ch.setDescription("매크로가 조건이나 문제로 멈추면 알려요");
+                ch.enableVibration(true);
+                ch.setVibrationPattern(new long[]{0, 300, 150, 300});
+                nm.createNotificationChannel(ch);
+            }
+            if (nm.areNotificationsEnabled()) {
+                Intent i = new Intent(this, MainActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                i.putExtra("page", "history");
+                android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 1, i, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+                android.app.Notification n = new android.app.Notification.Builder(this, CH_END)
+                        .setSmallIcon(R.drawable.ic_notif)
+                        .setContentTitle(title).setContentText(text)
+                        .setStyle(new android.app.Notification.BigTextStyle().bigText(text))
+                        .setContentIntent(pi).setAutoCancel(true)
+                        .setCategory(android.app.Notification.CATEGORY_STATUS)
+                        .build();
+                nm.notify(notifId++, n);
+                sent = true;
+            }
+        } catch (Throwable ignored) { }
+        if (!sent) toast(title + "\n" + text);
+    }
+
+    // ===================== 실행 중 화면 켜 두기 =====================
+    // 도구 막대를 숨기거나 꺼 둬도 화면이 안 꺼지게, 보이지 않는 1픽셀 창에 「화면 켜 두기」를 걸어 둠
+    private View awake;
+    boolean awakeOn() { return awake != null; }
+    void syncAwake() {
+        boolean want = Store.s.keepOn && (running() || pointsOn || rec != null);
+        if (want == (awake != null)) return;
+        if (want) {
+            View v = new View(this);
+            v.setBackgroundColor(0x01000000);
+            WindowManager.LayoutParams lp = overlayLp(1, 1, false);
+            lp.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+            try { wm.addView(v, lp); awake = v; } catch (Exception ignored) { }
+        } else { removeView(awake); awake = null; }
     }
 
     // ===================== 화면 캡처 =====================
@@ -757,6 +816,7 @@ public class Svc extends AccessibilityService implements Host {
         int f = plp.flags;
         plp.flags = keep ? (f | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) : (f & ~WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (f != plp.flags) try { wm.updateViewLayout(panel, plp); } catch (Exception ignored) { }
+        syncAwake();
     }
 
     static String clock(long ms) {
@@ -787,6 +847,8 @@ public class Svc extends AccessibilityService implements Host {
         removeView(picker); picker = null;
         removeView(cropper); cropper = null;
         removeView(camBar); camBar = null;
+        removeView(testBar); removeView(testView); removeView(testCard); testBar = testView = testCard = null;
+        removeView(awake); awake = null;
         removeView(recView); recView = null; rec = null;
         recRemoveTools();
         if (extra != null) { removeView(extra); extra = null; }
@@ -1457,6 +1519,11 @@ public class Svc extends AccessibilityService implements Host {
                     RunLog.add(r);
                 }
             } catch (Throwable ignored) { }
+            try {
+                long el2 = (paused ? pausedAt : System.currentTimeMillis()) - runStart - pausedTotal;
+                boolean done2 = (s.stopMode == 1 && s.pRepeat > 0 && pointCycle >= s.pRepeat) || (s.stopMode == 2 && el2 >= s.stopSec * 1000L);
+                if (done2 && s.notifyEnd == 2) alertEnd("과녁 실행이 끝났어요", RunLog.dur((int) Math.max(0, Math.min(Integer.MAX_VALUE, el2))) + " · " + pointCycle + "회");
+            } catch (Throwable ignored) { }
             pointsOn = false; paused = false; countdown = 0;
             main.post(() -> { setTargetsTouch(true); buildBar(); changed(); });
         }, "points");
@@ -1622,6 +1689,193 @@ public class Svc extends AccessibilityService implements Host {
         wm.addView(box, lp);
         if (Dbg.ON) box.post(() -> android.util.Log.i("MPDBG", "cam box=" + box.getWidth() + " bar=" + bar.getWidth() + " cam=" + cam.getWidth() + " t=" + t.getWidth() + "/" + t.getMeasuredWidth()
                 + " x=" + x.getWidth() + " min=" + x.getMinWidth() + " text=" + x.getPaint().measureText("취소") + " ts=" + x.getTextSize() + " str=[" + x.getText() + "] lines=" + x.getLineCount() + " h=" + x.getHeight()));
+    }
+
+    // ===================== 그림 찾기 시험 =====================
+    // 이 화면에서 그림이 몇 % 맞는지, 지금 설정으로 찾는지 바로 보여 주기
+    View testBar, testView, testCard;
+    void testFind(Act act, Runnable done) {
+        if (testBar != null || testView != null || cropper != null || camBar != null) return;
+        closeEditor();
+        Ui.theme(this);
+        setPanelVisible(false);
+        showTestBar(act, done);
+    }
+
+    private void showTestBar(Act act, Runnable done) {
+        LinearLayout bar = Ui.hbox(this);
+        bar.setBackground(Ui.roundStroke(Ui.BG, 26, Ui.TEXT));
+        bar.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
+        Ico ic = new Ico(this, "eye", true);
+        TextView t = Ui.text(this, "여기서 찾기 시험", 15, Ui.TEXT, true);
+        t.setPadding(Ui.dp(4), 0, Ui.dp(10), 0);
+        TextView x = Ui.btn(this, "취소", Ui.PANEL);
+        x.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(6));
+        Ui.noShrink(t); Ui.noShrink(x);
+        bar.addView(ic, Ui.lp(Ui.dp(40), Ui.dp(40)));
+        bar.addView(t);
+        bar.addView(x, Ui.lpm(-2, -2, 2, 0, 2, 0));
+        LinearLayout box = Ui.vbox(this);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.addView(bar, Ui.lp(-2, -2));
+        TextView hint = Ui.text(this, "그림을 찾을 화면을 띄운 다음 누르세요", 12, Ui.TEXT, true);
+        hint.setBackground(Ui.round((Ui.BG & 0x00FFFFFF) | 0xDD000000, 10));
+        hint.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
+        box.addView(hint, Ui.lpm(-2, -2, 0, 6, 0, 0));
+        WindowManager.LayoutParams lp = overlayLp(-2, -2, true);
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL; lp.x = 0; lp.y = Ui.dp(70);
+        testBar = box;
+        View.OnClickListener go = v -> {
+            removeView(testBar); testBar = null;
+            toast("찾는 중…");
+            new Thread(() -> {
+                try { Thread.sleep(300); } catch (InterruptedException ignored) { }
+                Shot s = shot(false);
+                main.post(() -> {
+                    if (s == null) { setPanelVisible(true); toast("화면을 못 찍었어요. 다시 해 주세요"); done.run(); return; }
+                    showTestResult(act, s, done);
+                });
+            }).start();
+        };
+        ic.setOnClickListener(go); t.setOnClickListener(go); t.setTag("go");
+        x.setOnClickListener(v -> { removeView(testBar); testBar = null; setPanelVisible(true); done.run(); });
+        box.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        lp.width = Math.min(screenW(), box.getMeasuredWidth());
+        wm.addView(box, lp);
+    }
+
+    int screenW() { try { return wm.getCurrentWindowMetrics().getBounds().width(); } catch (Throwable e) { return SW; } }
+    int screenH() { try { return wm.getCurrentWindowMetrics().getBounds().height(); } catch (Throwable e) { return SH; } }
+
+    static final class TestRes { int w, h; boolean missing, found; Point at; Finder.Best best; long ms; }
+
+    // 한 장마다: 지금 설정으로 찾는지 + 가장 비슷한 곳 몇 %
+    static List<TestRes> evalTest(Act act, Shot s) {
+        List<TestRes> out = new ArrayList<>();
+        Rect r = Finder.area(s, act.rx1, act.ry1, act.rx2, act.ry2);
+        for (String p : act.imgs()) {
+            TestRes tr = new TestRes();
+            Finder.Tpl t = Finder.load(p);
+            if (t == null) { tr.missing = true; out.add(tr); continue; }
+            tr.w = t.w; tr.h = t.h;
+            long t0 = System.currentTimeMillis();
+            android.graphics.Point f = Finder.findImage(s, t, r, act.thr, act.tol);
+            tr.ms = System.currentTimeMillis() - t0;
+            tr.found = f != null;
+            if (f != null) tr.at = new Point(f.x, f.y);
+            tr.best = Finder.best(s, t, r, act.tol);
+            out.add(tr);
+        }
+        return out;
+    }
+
+    // 못 찾았을 때 몇 %로 낮추면 찾는지 (실제 찾기로 확인)
+    static int suggestThr(Act act, Shot s, int top) {
+        Rect r = Finder.area(s, act.rx1, act.ry1, act.rx2, act.ry2);
+        List<Finder.Tpl> ts = new ArrayList<>();
+        for (String p : act.imgs()) { Finder.Tpl t = Finder.load(p); if (t != null) ts.add(t); }
+        for (int thr = Math.min(act.thr - 1, top - 2); thr >= Math.max(50, top - 12); thr -= 2)
+            for (Finder.Tpl t : ts) if (Finder.findImage(s, t, r, thr, act.tol) != null) return thr;
+        return -1;
+    }
+
+    // 찾기는 오래 걸릴 수 있어서 따로 돌리고, 다 되면 화면에 그리기
+    private void showTestResult(Act act, Shot s, Runnable done) {
+        removeView(testView); removeView(testCard); testView = testCard = null;
+        new Thread(() -> {
+            List<TestRes> res = evalTest(act, s);
+            boolean anyFound = false; int top = 0;
+            for (TestRes tr : res) { if (tr.found) anyFound = true; if (tr.best != null) top = Math.max(top, tr.best.pct); }
+            int sug = anyFound || top < 52 ? -1 : suggestThr(act, s, top);
+            main.post(() -> drawTestResult(act, s, res, sug, done));
+        }, "test").start();
+    }
+
+    private void drawTestResult(Act act, Shot s, List<TestRes> res, int sug, Runnable done) {
+        boolean anyFound = false; int top = 0, other = 0; long ms = 0;
+        for (TestRes tr : res) {
+            if (tr.found) anyFound = true;
+            if (tr.best != null) { top = Math.max(top, tr.best.pct); other = Math.max(other, tr.best.other); }
+            ms += tr.ms;
+        }
+        // 화면 위에 표시 (터치는 그대로 통과)
+        View marks = new View(this) {
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas c) {
+                p.setStyle(Paint.Style.STROKE);
+                if (act.hasRegion()) {
+                    p.setColor(0xCCFFFFFF); p.setStrokeWidth(Ui.dp(2));
+                    p.setPathEffect(new android.graphics.DashPathEffect(new float[]{Ui.dp(8), Ui.dp(6)}, 0));
+                    c.drawRect(act.rx1, act.ry1, act.rx2, act.ry2, p);
+                    p.setPathEffect(null);
+                }
+                p.setTextSize(Ui.dp(14)); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                for (int i = 0; i < res.size(); i++) {
+                    TestRes tr = res.get(i);
+                    Point at = tr.found ? tr.at : tr.best == null ? null : tr.best.center();
+                    if (at == null) continue;
+                    int col = tr.found ? 0xFF2ECC71 : 0xFFFF9800;
+                    float l = at.x - tr.w / 2f, tp = at.y - tr.h / 2f;
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.dp(3)); p.setColor(col);
+                    c.drawRect(l, tp, l + tr.w, tp + tr.h, p);
+                    String lab = (res.size() > 1 ? (i + 1) + " " : "") + (tr.best == null ? "" : tr.best.pct + "%") + (tr.found ? " ✔" : "");
+                    float tw = p.measureText(lab);
+                    p.setStyle(Paint.Style.FILL); p.setColor(col);
+                    float ly = tp - Ui.dp(22) < 0 ? tp + tr.h : tp - Ui.dp(22);
+                    c.drawRect(l, ly, l + tw + Ui.dp(10), ly + Ui.dp(22), p);
+                    p.setColor(0xFF000000);
+                    c.drawText(lab, l + Ui.dp(5), ly + Ui.dp(16), p);
+                }
+            }
+        };
+        testView = marks;
+        wm.addView(marks, fullLp(false));
+
+        // 결과 카드
+        LinearLayout card = Ui.vbox(this);
+        card.setBackground(Ui.roundStroke(Ui.BG, 16, Ui.TEXT));
+        card.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+        card.addView(Ui.text(this, anyFound ? "✔ 지금 설정으로 찾아요" : "✖ 지금 설정으로는 못 찾아요", 16, anyFound ? Ui.GOOD : Ui.WARN, true));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < res.size(); i++) {
+            TestRes tr = res.get(i);
+            if (sb.length() > 0) sb.append('\n');
+            if (res.size() > 1) sb.append(i + 1).append("번 그림: ");
+            if (tr.missing) { sb.append("그림 파일이 없어요"); continue; }
+            sb.append(tr.found ? "찾음 · " : "못 찾음 · ").append("가장 비슷한 곳 ").append(tr.best == null ? 0 : tr.best.pct).append("%");
+        }
+        sb.append("\n설정 일치율 ").append(act.thr).append("% · 찾는 데 ").append(ms < 1000 ? ms + "ms" : String.format(Locale.KOREA, "%.1f초", ms / 1000.0));
+        if (other > 0) sb.append("\n다른 곳 중 가장 비슷한 곳 ").append(other).append("%");
+        card.addView(Ui.text(this, sb.toString(), 13, Ui.TEXT, false), Ui.lpm(-1, -2, 0, 4, 0, 0));
+        String tip = null;
+        if (anyFound && other >= act.thr - 3) tip = "다른 곳도 " + other + "%라서 엉뚱한 곳을 찾을 수 있어요. 일치율을 " + Math.min(100, other + 5) + "% 이상으로 높이거나 영역을 좁히세요.";
+        else if (!anyFound && sug > 0 && sug <= other + 3) tip = sug + "%로 낮추면 찾지만, 다른 곳도 " + other + "%라 헷갈릴 수 있어요. 영역을 좁히는 게 좋아요.";
+        else if (!anyFound && sug > 0) tip = sug + "%로 낮추면 이 화면에서 찾아요.";
+        else if (!anyFound) tip = "많이 달라요. 그림을 이 화면에서 다시 잘라 보세요.";
+        if (tip != null) card.addView(Ui.text(this, tip, 12, Ui.SUB, false), Ui.lpm(-1, -2, 0, 4, 0, 0));
+        LinearLayout btns = Ui.hbox(this);
+        btns.setGravity(Gravity.END);
+        if (sug > 0) {
+            TextView set = Ui.btn(this, sug + "%로 바꾸기", Ui.ACC);
+            set.setOnClickListener(v -> { act.thr = sug; toast("다시 찾는 중…"); showTestResult(act, s, done); });
+            btns.addView(set, Ui.lpm(-2, -2, 0, 0, 6, 0));
+        }
+        TextView again = Ui.btn(this, "다시 시험", Ui.LINE);
+        again.setOnClickListener(v -> { removeView(testView); removeView(testCard); testView = testCard = null; showTestBar(act, done); });
+        TextView close = Ui.btn(this, "닫기", Ui.PANEL);
+        close.setOnClickListener(v -> { removeView(testView); removeView(testCard); testView = testCard = null; setPanelVisible(true); done.run(); });
+        btns.addView(again, Ui.lpm(-2, -2, 0, 0, 6, 0));
+        btns.addView(close);
+        card.addView(btns, Ui.lpm(-1, -2, 0, 8, 0, 0));
+        // 찾은 자리를 가리지 않게: 표시가 위쪽에 있으면 카드는 아래로
+        int sh = screenH(), sw = screenW();
+        boolean upper = false;
+        for (TestRes tr : res) { Point at = tr.found ? tr.at : tr.best == null ? null : tr.best.center(); if (at != null && at.y < sh * 0.45) upper = true; }
+        WindowManager.LayoutParams lp = overlayLp(Math.min(sw - Ui.dp(16), Ui.dp(400)), -2, true);
+        lp.gravity = (upper ? Gravity.BOTTOM : Gravity.TOP) | Gravity.CENTER_HORIZONTAL; lp.x = 0; lp.y = Ui.dp(upper ? 24 : 40);
+        testCard = card;
+        wm.addView(card, lp);
+        if (Dbg.ON) android.util.Log.i("MPDBG", "시험 " + (anyFound ? "찾음" : "못 찾음") + " top=" + top + " other=" + other + " sug=" + sug + " ms=" + ms);
     }
 
     // 2단계: 네모 칸 조절 (모서리 끌기 · 가운데 끌어 옮기기 · 돋보기)
