@@ -118,6 +118,34 @@ namespace KeyMacroPro
             Check(found && p.X == 300 + 150 + 20 && p.Y == 200 + 100 + 15, "이미지 찾기 전체 화면 (" + p + ", " + sw.ElapsedMilliseconds + "ms)");
             bool nf = Finder.FindImage(tp, new Rectangle(0, 0, 250, 150), 95, 10, out p);
             Check(!nf, "다른 영역에서는 못 찾음");
+            // 10-1. 시험용 가장 비슷한 곳
+            using (var full = Finder.Capture(new Rectangle(300, 200, 400, 300)))
+            {
+                sw.Restart();
+                var bst = Finder.Best(full, new Point(300, 200), tp, 10);
+                sw.Stop();
+                Check(bst != null && bst.Pct == 100 && bst.At == new Point(470, 315) && bst.Other < 60, "가장 비슷한 곳 100% (" + (bst == null ? "없음" : bst.At + " 다른 곳 " + bst.Other + "%") + ", " + sw.ElapsedMilliseconds + "ms)");
+                // 그림 자리 15% 망가뜨리기
+                var bad = (Bitmap)full.Clone(); var r2 = new Random(1);
+                for (int y = 0; y < 30; y++) for (int x = 0; x < 40; x++) if (r2.Next(100) < 15) { var o = bad.GetPixel(150 + x, 100 + y); bad.SetPixel(150 + x, 100 + y, Color.FromArgb(255 - o.R, 255 - o.G, 255 - o.B)); }
+                var bb2 = Finder.Best(bad, new Point(300, 200), tp, 10);
+                Point q;
+                Check(bb2 != null && bb2.Pct >= 80 && bb2.Pct <= 90 && bb2.At == new Point(470, 315), "망가진 그림 점수 " + (bb2 == null ? "없음" : bb2.Pct + "%"));
+                Check(!Finder.FindImageIn(bad, new Point(300, 200), tp, 95, 10, out q) && Finder.FindImageIn(bad, new Point(300, 200), tp, bb2.Pct - 3, 10, out q) && q == new Point(470, 315), "알려준 %로 낮추면 찾음");
+                bad.Dispose();
+            }
+            // 10-2. 그림 여러 장: 없는 그림 + 있는 그림
+            string tpOther = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tpl_other.png");
+            using (var ob = new Bitmap(40, 30)) { var ro = new Random(99); for (int y = 0; y < 30; y++) for (int x = 0; x < 40; x++) ob.SetPixel(x, y, Color.FromArgb(ro.Next(256), ro.Next(256), ro.Next(256))); ob.Save(tpOther, System.Drawing.Imaging.ImageFormat.Png); }
+            var am = new Act { Type = T.Image, Path = "/x/a.png", More = "/x/b.png\n\n/x/a.png" };
+            Check(am.Imgs().Count == 2, "그림 목록 정리 " + am.Imgs().Count);
+            var mm = new Macro { Name = "multi" };
+            var ai = new Act { Type = T.Image, Thr = 95, Tol = 10, ClickFound = false, OkDo = 1, OkLabel = "있음" };
+            ai.SetImgs(new List<string> { tpOther, tp });
+            mm.Acts.Add(ai); mm.Acts.Add(new Act { Type = T.Delay, Ms = 2000 }); mm.Acts.Add(new Act { Type = T.Label, Label = "있음" });
+            var backM = Store.MacrosFromJson(Store.ToJson(new Store { Settings = null, Macros = new List<Macro> { mm } }));
+            Check(backM.Count == 1 && backM[0].Acts[0].Imgs().Count == 2, "여러 그림 저장·불러오기");
+
             // 색 찾기
             var c = noise.GetPixel(77, 55);
             bool cf = Finder.FindColor(new Rectangle(300 + 77, 200 + 55, 5, 5), c.ToArgb() & 0xFFFFFF, 0, out p);
@@ -131,13 +159,59 @@ namespace KeyMacroPro
             st.Macros.Add(m9);
             sw.Restart(); eng.Start(m9); Wait(eng, m9); sw.Stop();
             Check(sw.ElapsedMilliseconds < 1000, "이미지 있으면 라벨로 (" + sw.ElapsedMilliseconds + "ms)");
+            st.Macros.Add(mm);
+            sw.Restart(); eng.Start(mm); Wait(eng, mm); sw.Stop();
+            Check(sw.ElapsedMilliseconds < 1000, "그림 여러 장 중 하나라도 있으면 라벨로 (" + sw.ElapsedMilliseconds + "ms)");
+            // 멈추면 알림
+            string alertT = null; eng.OnAlert += (t, d) => alertT = t + " / " + d;
+            st.Settings.NotifyEnd = 1;
             var m10 = new Macro { Name = "imgfail" };
             m10.Acts.Add(new Act { Type = T.Image, Path = tp, Thr = 95, Tol = 10, RX1 = 0, RY1 = 0, RX2 = 250, RY2 = 150, Timeout = 300, FailDo = 2 });
             m10.Acts.Add(new Act { Type = T.Delay, Ms = 2000 });
             st.Macros.Add(m10);
             sw.Restart(); eng.Start(m10); Wait(eng, m10); sw.Stop();
             Check(sw.ElapsedMilliseconds >= 280 && sw.ElapsedMilliseconds < 1200, "못 찾으면 300ms 기다리고 정지 (" + sw.ElapsedMilliseconds + "ms)");
+            Thread.Sleep(50);
+            Check(alertT != null && alertT.Contains("imgfail") && alertT.Contains("조건 때문에"), "조건으로 멈추면 알림 (" + alertT + ")");
+            alertT = null; eng.Start(mm); Wait(eng, mm); Thread.Sleep(50);
+            Check(alertT == null, "끝까지 돌면 알림 안 함 (설정 1)");
+            st.Settings.NotifyEnd = 2; eng.Start(mm); Wait(eng, mm); Thread.Sleep(50);
+            Check(alertT != null && alertT.Contains("끝까지"), "끝날 때도 알림 (설정 2)");
+            st.Settings.NotifyEnd = 0; alertT = null; eng.Start(m10); Wait(eng, m10); Thread.Sleep(50);
+            Check(alertT == null, "알림 끔");
+            st.Settings.NotifyEnd = 1;
+            // 11-2. 횟수 조건: 3번째 찾으면 정지 / 2번 연속 못 찾으면 정지 + 실행 기록
+            st.Settings.LogRuns = true;
+            var m11 = new Macro { Name = "cnt-ok" };
+            m11.Acts.Add(new Act { Type = T.LoopStart, Count = 0 });
+            m11.Acts.Add(new Act { Type = T.Image, Path = tp, Thr = 95, Tol = 10, RX1 = 400, RY1 = 250, RX2 = 560, RY2 = 400, OkDo = 2, OkN = 3 });
+            m11.Acts.Add(new Act { Type = T.LoopEnd });
+            st.Macros.Add(m11);
+            eng.Start(m11); Wait(eng, m11);
+            var last = RunLog.All(); var lr = last[last.Count - 1];
+            Check(!eng.IsRunning(m11) && lr.Name == "cnt-ok" && lr.Finds == 3 && lr.Res == 2, "3번째 찾으면 정지 (찾음 " + lr.Finds + ", 결과 " + lr.Res + ")");
+            var m12 = new Macro { Name = "cnt-fail" };
+            m12.Acts.Add(new Act { Type = T.LoopStart, Count = 0 });
+            m12.Acts.Add(new Act { Type = T.Image, Path = tp, Thr = 95, Tol = 10, RX1 = 0, RY1 = 0, RX2 = 250, RY2 = 150, FailDo = 2, FailN = 2 });
+            m12.Acts.Add(new Act { Type = T.LoopEnd });
+            st.Macros.Add(m12);
+            eng.Start(m12); Wait(eng, m12);
+            last = RunLog.All(); lr = last[last.Count - 1];
+            Check(!eng.IsRunning(m12) && lr.Name == "cnt-fail" && lr.Misses == 2 && lr.Res == 2 && lr.Shot.Length > 0 && System.IO.File.Exists(RunLog.ShotPath(lr)), "2번 연속 못 찾으면 정지 + 사진 (" + lr.Misses + ", " + lr.Shot + ")");
+            Check(lr.Detail.Contains("2번 연속"), "기록 설명: " + lr.Detail);
             f.Close();
+
+            // 11-3. 글자 맞추기 (띄어쓰기 무시, 여러 단어 영역 합치기)
+            var ws = new List<Ocr.Word> {
+                new Ocr.Word { Line = 0, R = new Rectangle(10, 10, 30, 20), Text = "보상" },
+                new Ocr.Word { Line = 0, R = new Rectangle(50, 10, 30, 20), Text = "받기" },
+                new Ocr.Word { Line = 1, R = new Rectangle(10, 50, 40, 20), Text = "Start" } };
+            Rectangle hr;
+            bool g1 = Ocr.Match(ws, "보상 받기", 0, out hr);
+            bool g2 = Ocr.Match(ws, "start", 1, out hr) && hr.Y == 50;
+            bool g3 = !Ocr.Match(ws, "보상", 1, out hr) && Ocr.Match(ws, "상받", 0, out hr);
+            Rectangle hr1; Ocr.Match(ws, "보상받기", 0, out hr1);
+            Check(g1 && g2 && g3 && hr1.X == 10 && hr1.Right == 80, "글자 맞추기 (" + hr1 + ")");
 
             // 12. 저장/불러오기
             st.Save("/tmp/km_test.json");
@@ -211,6 +285,14 @@ namespace KeyMacroPro
             // 20. 과녁 설정창·메인 창 열기
             try { var td = new TgtDialog(new Tgt { Kind = 1, X2 = 50 }, 0, st.Settings); td.Show(); Application.DoEvents(); td.Close(); Check(true, "과녁 설정창 열림"); }
             catch (Exception ex) { Check(false, "과녁 설정창: " + ex.Message); }
+
+            // 21. 기록 탭
+            try
+            {
+                var lf = new Form { Size = new Size(1000, 600) }; var lp = new LogPage(null, st); var pg = new Panel { Dock = DockStyle.Fill }; lf.Controls.Add(pg);
+                lp.Build(pg); lf.Show(); lp.Show(); Application.DoEvents(); lf.Close(); Check(true, "기록 탭 만들기");
+            }
+            catch (Exception ex) { Check(false, "기록 탭: " + ex); }
 
             Console.WriteLine(fails == 0 ? "\n전부 통과" : "\n실패 " + fails + "개");
             Environment.Exit(fails);

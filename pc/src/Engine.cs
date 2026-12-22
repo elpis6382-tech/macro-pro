@@ -153,49 +153,125 @@ namespace KeyMacroPro
         }
 
         // 화면 영역에서 이미지 찾기. 찾으면 화면 좌표(가운데) 반환
-        public static unsafe bool FindImage(string path, Rectangle area, int thrPct, int tol, out Point found)
+        public static bool FindImage(string path, Rectangle area, int thrPct, int tol, out Point found)
         {
             found = Point.Empty;
             Tpl tp;
             try { tp = Load(path); } catch { return false; }
             if (tp == null || tp.Dx.Length == 0) return false;
             if (tp.W > area.Width || tp.H > area.Height) return false;
-            using (var hay = Capture(area))
+            using (var hay = Capture(area)) return FindIn(hay, area.Location, tp, thrPct, tol, out found);
+        }
+
+        // 이미 찍어 둔 화면에서 찾기 (그림 여러 장을 한 번 찍은 화면에서 찾을 때)
+        public static bool FindImageIn(Bitmap hay, Point origin, string path, int thrPct, int tol, out Point found)
+        {
+            found = Point.Empty;
+            Tpl tp;
+            try { tp = Load(path); } catch { return false; }
+            if (tp == null || tp.Dx.Length == 0) return false;
+            if (tp.W > hay.Width || tp.H > hay.Height) return false;
+            return FindIn(hay, origin, tp, thrPct, tol, out found);
+        }
+
+        public static bool Exists(string path) { try { var t = Load(path); return t != null && t.Dx.Length > 0; } catch { return false; } }
+        public static Size SizeOf(string path) { try { var t = Load(path); return t == null ? Size.Empty : new Size(t.W, t.H); } catch { return Size.Empty; } }
+
+        static unsafe bool FindIn(Bitmap hay, Point origin, Tpl tp, int thrPct, int tol, out Point found)
+        {
+            found = Point.Empty;
+            var d = hay.LockBits(new Rectangle(0, 0, hay.Width, hay.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
             {
-                var d = hay.LockBits(new Rectangle(0, 0, hay.Width, hay.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                try
-                {
-                    byte* p0 = (byte*)d.Scan0; int stride = d.Stride;
-                    int n = tp.Dx.Length, sn = tp.Sample.Length;
-                    int sAllow = sn * (100 - thrPct) / 100, fAllow = n * (100 - thrPct) / 100;
-                    int maxY = hay.Height - tp.H, maxX = hay.Width - tp.W;
-                    for (int y = 0; y <= maxY; y++)
-                        for (int x = 0; x <= maxX; x++)
+                byte* p0 = (byte*)d.Scan0; int stride = d.Stride;
+                int n = tp.Dx.Length, sn = tp.Sample.Length;
+                int sAllow = sn * (100 - thrPct) / 100, fAllow = n * (100 - thrPct) / 100;
+                int maxY = hay.Height - tp.H, maxX = hay.Width - tp.W;
+                for (int y = 0; y <= maxY; y++)
+                    for (int x = 0; x <= maxX; x++)
+                    {
+                        int miss = 0; bool ok = true;
+                        for (int k = 0; k < sn; k++)
                         {
-                            int miss = 0; bool ok = true;
-                            for (int k = 0; k < sn; k++)
-                            {
-                                int i = tp.Sample[k];
-                                byte* q = p0 + (y + tp.Dy[i]) * stride + (x + tp.Dx[i]) * 4;
-                                if (Math.Abs(q[0] - tp.B[i]) > tol || Math.Abs(q[1] - tp.G[i]) > tol || Math.Abs(q[2] - tp.R[i]) > tol)
-                                { if (++miss > sAllow) { ok = false; break; } }
-                            }
-                            if (!ok) continue;
-                            miss = 0;
-                            for (int i = 0; i < n; i++)
-                            {
-                                byte* q = p0 + (y + tp.Dy[i]) * stride + (x + tp.Dx[i]) * 4;
-                                if (Math.Abs(q[0] - tp.B[i]) > tol || Math.Abs(q[1] - tp.G[i]) > tol || Math.Abs(q[2] - tp.R[i]) > tol)
-                                { if (++miss > fAllow) { ok = false; break; } }
-                            }
-                            if (!ok) continue;
-                            found = new Point(area.X + x + tp.W / 2, area.Y + y + tp.H / 2);
-                            return true;
+                            int i = tp.Sample[k];
+                            byte* q = p0 + (y + tp.Dy[i]) * stride + (x + tp.Dx[i]) * 4;
+                            if (Math.Abs(q[0] - tp.B[i]) > tol || Math.Abs(q[1] - tp.G[i]) > tol || Math.Abs(q[2] - tp.R[i]) > tol)
+                            { if (++miss > sAllow) { ok = false; break; } }
                         }
-                }
-                finally { hay.UnlockBits(d); }
+                        if (!ok) continue;
+                        miss = 0;
+                        for (int i = 0; i < n; i++)
+                        {
+                            byte* q = p0 + (y + tp.Dy[i]) * stride + (x + tp.Dx[i]) * 4;
+                            if (Math.Abs(q[0] - tp.B[i]) > tol || Math.Abs(q[1] - tp.G[i]) > tol || Math.Abs(q[2] - tp.R[i]) > tol)
+                            { if (++miss > fAllow) { ok = false; break; } }
+                        }
+                        if (!ok) continue;
+                        found = new Point(origin.X + x + tp.W / 2, origin.Y + y + tp.H / 2);
+                        return true;
+                    }
             }
+            finally { hay.UnlockBits(d); }
             return false;
+        }
+
+        // ---- 시험용: 설정과 상관없이 가장 비슷한 자리와 몇 % 맞는지 ----
+        public class BestRes { public int Pct, Other; public Point At; public Size Size; }
+
+        public static unsafe BestRes Best(Bitmap hay, Point origin, string path, int tol)
+        {
+            Tpl tp;
+            try { tp = Load(path); } catch { return null; }
+            if (tp == null || tp.Dx.Length == 0 || tp.W > hay.Width || tp.H > hay.Height) return null;
+            var d = hay.LockBits(new Rectangle(0, 0, hay.Width, hay.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                byte* p0 = (byte*)d.Scan0; int stride = d.Stride;
+                int n = tp.Dx.Length, sn = tp.Sample.Length;
+                int maxY = hay.Height - tp.H, maxX = hay.Width - tp.W;
+                // 1단계: 견본 점으로 서로 떨어진 후보 40곳 고르기
+                const int K = 40;
+                int[] cm = new int[K], cx = new int[K], cy = new int[K]; int cn = 0, worst = sn + 1;
+                for (int y = 0; y <= maxY; y++)
+                    for (int x = 0; x <= maxX; x++)
+                    {
+                        int lim = cn < K ? sn : worst - 1;
+                        int miss = 0; bool ok = true;
+                        for (int k = 0; k < sn; k++)
+                        {
+                            int i = tp.Sample[k];
+                            byte* q = p0 + (y + tp.Dy[i]) * stride + (x + tp.Dx[i]) * 4;
+                            if (Math.Abs(q[0] - tp.B[i]) > tol || Math.Abs(q[1] - tp.G[i]) > tol || Math.Abs(q[2] - tp.R[i]) > tol)
+                            { if (++miss > lim) { ok = false; break; } }
+                        }
+                        if (!ok) continue;
+                        int same = -1;
+                        for (int i = 0; i < cn; i++) if (Math.Abs(cx[i] - x) <= 3 && Math.Abs(cy[i] - y) <= 3) { same = i; break; }
+                        if (same >= 0) { if (miss < cm[same]) { cm[same] = miss; cx[same] = x; cy[same] = y; } }
+                        else if (cn < K) { cm[cn] = miss; cx[cn] = x; cy[cn] = y; cn++; }
+                        else { int wi = 0; for (int i = 1; i < K; i++) if (cm[i] > cm[wi]) wi = i; cm[wi] = miss; cx[wi] = x; cy[wi] = y; }
+                        if (cn == K) { worst = 0; for (int i = 0; i < K; i++) worst = Math.Max(worst, cm[i]); }
+                    }
+                if (cn == 0) return null;
+                // 2단계: 후보마다 전체 점으로 점수
+                int[] sc = new int[cn];
+                for (int c = 0; c < cn; c++)
+                {
+                    int miss = 0;
+                    for (int i = 0; i < n; i++)
+                    {
+                        byte* q = p0 + (cy[c] + tp.Dy[i]) * stride + (cx[c] + tp.Dx[i]) * 4;
+                        if (Math.Abs(q[0] - tp.B[i]) > tol || Math.Abs(q[1] - tp.G[i]) > tol || Math.Abs(q[2] - tp.R[i]) > tol) miss++;
+                    }
+                    sc[c] = (int)((long)(n - miss) * 100 / n);
+                }
+                int bi = 0; for (int c = 1; c < cn; c++) if (sc[c] > sc[bi]) bi = c;
+                var b = new BestRes { Pct = sc[bi], At = new Point(origin.X + cx[bi] + tp.W / 2, origin.Y + cy[bi] + tp.H / 2), Size = new Size(tp.W, tp.H) };
+                for (int c = 0; c < cn; c++)
+                    if (c != bi && (Math.Abs(cx[c] - cx[bi]) >= tp.W / 2 || Math.Abs(cy[c] - cy[bi]) >= tp.H / 2)) b.Other = Math.Max(b.Other, sc[c]);
+                return b;
+            }
+            finally { hay.UnlockBits(d); }
         }
 
         public static bool ColorNear(Color c, int rgb, int tol)
@@ -299,6 +375,7 @@ namespace KeyMacroPro
                         });
                 }
                 catch { }
+                try { eng.EndAlert("「" + M.Name + "」", resKind, resDetail, (DateTime.Now - started).TotalSeconds, passes); } catch { }
                 Alive = false;
                 eng.Finished(this);
             }
@@ -597,7 +674,15 @@ namespace KeyMacroPro
         {
             Point found = Point.Empty;
             var area = Finder.Region(a.RX1, a.RY1, a.RX2, a.RY2);
-            bool ok = Poll(a.Timeout, () => Finder.FindImage(a.Path, area, a.Thr, a.Tol, out found));
+            var imgs = a.Imgs();
+            // 그림이 여러 장이면 화면을 한 번 찍고 앞 그림부터 찾아서 하나라도 보이면 찾은 것
+            bool ok = Poll(a.Timeout, () =>
+            {
+                if (imgs.Count <= 1) return imgs.Count == 1 && Finder.FindImage(imgs[0], area, a.Thr, a.Tol, out found);
+                using (var hay = Finder.Capture(area))
+                    foreach (var p in imgs) if (Finder.FindImageIn(hay, area.Location, p, a.Thr, a.Tol, out found)) return true;
+                return false;
+            });
             if (ok)
             {
                 eng.LastFound = found;
@@ -838,6 +923,19 @@ namespace KeyMacroPro
 
         public void Changed() { var h = OnChanged; if (h != null) h(); }
         public void Note(string s) { var h = OnNote; if (h != null) h(s); }
+
+        // 멈추면 알림: kind 0 끝까지 1 직접 멈춤 2 조건으로 멈춤 3 문제
+        public event Action<string, string> OnAlert;
+        public void EndAlert(string what, int kind, string detail, double sec, int passes)
+        {
+            int mode = S.NotifyEnd;
+            if (mode <= 0 || kind == 1 || (kind == 0 && mode < 2)) return;
+            string head = kind == 0 ? "끝까지 다 돌았어요" : kind == 2 ? "조건 때문에 멈췄어요" : "문제가 생겨 멈췄어요";
+            string d = (detail ?? "").Split('\n')[0].Trim();
+            var ts = TimeSpan.FromSeconds(Math.Max(0, sec));
+            string dur = ts.TotalHours >= 1 ? (int)ts.TotalHours + "시간 " + ts.Minutes + "분" : ts.TotalMinutes >= 1 ? (int)ts.TotalMinutes + "분 " + ts.Seconds + "초" : ts.Seconds + "초";
+            var h = OnAlert; if (h != null) h(what + " " + head, (d.Length > 0 ? d + " · " : "") + dur + " · " + passes + "회");
+        }
         public void Step(Runner r, int i) { var h = OnStep; if (h != null) h(r.M, i); }
 
         public Macro FindMacro(string name)

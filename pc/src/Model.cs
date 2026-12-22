@@ -80,6 +80,21 @@ namespace KeyMacroPro
         public int Match;             // 글자 찾기: 0 들어 있으면 1 줄 전체가 똑같으면
         public string Label = "";
         public bool Off;              // 이 줄 건너뛰기
+        public string More = "";      // 그림 찾기: 더 넣은 그림들 (줄바꿈으로 나눔) — 이 중 하나라도 보이면 찾은 것
+
+        // 그림 찾기에 쓰는 그림 전부 (첫 그림 + 더 넣은 그림)
+        public List<string> Imgs()
+        {
+            var l = new List<string>();
+            if (!string.IsNullOrEmpty(Path)) l.Add(Path);
+            if (!string.IsNullOrEmpty(More)) foreach (var x0 in More.Split('\n')) { var x = x0.Trim(); if (x.Length > 0 && !l.Contains(x)) l.Add(x); }
+            return l;
+        }
+        public void SetImgs(List<string> l)
+        {
+            Path = l.Count == 0 ? "" : l[0];
+            More = l.Count <= 1 ? "" : string.Join("\n", l.GetRange(1, l.Count - 1));
+        }
 
         public Act Clone()
         {
@@ -155,6 +170,8 @@ namespace KeyMacroPro
         public bool TRecWait = true;            // 녹화할 때 쉰 시간을 그대로 대기로
         public int PickDo = 1;                  // F8을 따로 누르면: 0 좌표만 복사 1 그 자리에 과녁 2 선택한 매크로에 클릭 추가
         public bool LogRuns = true;             // 실행 기록 남기기
+        public bool KeepAwake = true;           // 실행 중 화면 꺼짐·절전 막기
+        public int NotifyEnd = 1;               // 멈추면 알림: 0 끔 1 조건·문제로 멈출 때 2 끝날 때도
         public bool AutoUpdate = true;
         public int LastUpdateDay = 0;
     }

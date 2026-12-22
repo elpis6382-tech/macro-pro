@@ -91,6 +91,7 @@ namespace KeyMacroPro
 
             eng.OnChanged += () => { try { BeginInvoke((Action)UpdateRunState); } catch { } };
             eng.OnNote += s => { try { BeginInvoke((Action)(() => Note(s, true))); } catch { } };
+            eng.OnAlert += (t, d) => { try { BeginInvoke((Action)(() => ShowAlert(t, d))); } catch { } };
             eng.OnStep += (m, i) => { stepMacro = m; stepIdx = i; };
 
             // 감시 스레드에서 불림 → 할 일만 골라 화면 스레드로 넘김 (감시 스레드는 바로 돌려보냄)
@@ -119,6 +120,7 @@ namespace KeyMacroPro
             tm.Items.Add(new ToolStripSeparator());
             tm.Items.Add("종료", null, (s, e) => { tray.Visible = false; Close(); });
             tray.ContextMenuStrip = tm;
+            tray.BalloonTipClicked += (s, e) => { if (alertOpen) OpenPage("기록"); alertOpen = false; };
             tray.DoubleClick += (s, e) => RestoreFromTray();
 
             RefreshMacros();
@@ -182,6 +184,27 @@ namespace KeyMacroPro
                 Hide();
                 tray.ShowBalloonTip(1500, "키 매크로 PRO", "알림 영역에서 계속 실행 중이에요. 단축키는 그대로 쓸 수 있어요.", ToolTipIcon.Info);
             }
+        }
+
+        // 멈추면 알림: 소리 + 윈도우 알림 (누르면 실행 기록)
+        bool alertOpen;
+        void ShowAlert(string title, string text)
+        {
+            try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
+            Note(title, true);
+            try { if (tray != null) { tray.Visible = true; alertOpen = true; tray.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning); } } catch { }
+            try { if (!Visible || WindowState == FormWindowState.Minimized) Native.FlashWindow(Handle); } catch { }
+        }
+
+        // 실행 중 화면 꺼짐·절전 막기
+        bool awake;
+        void SyncAwake()
+        {
+            bool want = S.KeepAwake && (eng.AnyRunning || eng.Rec.On || (fl != null && fl.Recording));
+            if (want == awake) return;
+            awake = want;
+            const uint CONT = 0x80000000, SYS = 0x1, DISP = 0x2;
+            try { Native.SetThreadExecutionState(want ? CONT | SYS | DISP : CONT); } catch { }
         }
 
         void RestoreFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
@@ -968,6 +991,7 @@ namespace KeyMacroPro
 
         void Tick()
         {
+            SyncAwake();
             var running = eng.Running();
             var names = new List<string>();
             Runner first = null;
@@ -1280,7 +1304,7 @@ namespace KeyMacroPro
             AddRow(t3, "고정 간격", fd, Th.L("ms (위 스위치 끌 때)", Th.FS, Th.Sub));
             c3.Controls.Add(t3);
 
-            var c4 = mk("화면", 230);
+            var c4 = mk("화면", 320);
             var t4 = Form2();
             var tp = new Switch(S.TopMost); tp.Changed += (s, e) => { S.TopMost = TopMost = tp.On; Dirty(); };
             AddRow(t4, "항상 위에", tp);
@@ -1288,6 +1312,11 @@ namespace KeyMacroPro
             AddRow(t4, "실행 알림 띄우기", hu, Th.L("화면 오른쪽 위 작은 알림", Th.FS, Th.Sub));
             var tr = new Switch(S.Tray); tr.Changed += (s, e) => { S.Tray = tr.On; Dirty(); };
             AddRow(t4, "최소화하면 트레이로", tr);
+            var kw = new Switch(S.KeepAwake); kw.Changed += (s, e) => { S.KeepAwake = kw.On; Dirty(); };
+            AddRow(t4, "실행 중 화면 켜 두기", kw, Th.L("매크로·과녁·녹화 중엔 화면 꺼짐·절전 안 함", Th.FS, Th.Sub));
+            var ne = Th.Combo(new[] { "끔", "조건·문제로 멈출 때", "끝날 때도 알림" }, Math.Max(0, Math.Min(2, S.NotifyEnd)), 170);
+            ne.SelectedIndexChanged += (s, e) => { S.NotifyEnd = ne.SelectedIndex; Dirty(); };
+            AddRow(t4, "멈추면 알림", ne, Th.L("소리 + 윈도우 알림", Th.FS, Th.Sub));
             var ac = Th.Combo(Th.ThemeNames, S.Theme, 140);
             var ap = new Btn("적용 (다시 켜기)", Th.Line);
             ac.SelectedIndexChanged += (s, e) => { S.Theme = ac.SelectedIndex; Dirty(); };
@@ -1358,9 +1387,12 @@ namespace KeyMacroPro
 "  2. 「찾으면 클릭」 켜기, 「기다리는 시간」 5000ms\n" +
 "  3. 「못 찾았을 때 → 라벨로 이동」으로 처음으로 돌아가게 하면 될 때까지 반복해요.\n" +
 "  · 「찾은 횟수」 10 + 「매크로 정지」: 10번째 찾으면 멈춤 · 「못 찾은 횟수」 3: 3번 연속 못 찾을 때만 그 동작\n" +
-"  · 「글자 찾기」: 「보상 받기」처럼 화면에 보이는 글자를 찾아요. 「지금 화면 읽어보기」로 미리 시험해 보세요.\n\n" +
+"  · 「글자 찾기」: 「보상 받기」처럼 화면에 보이는 글자를 찾아요. 「지금 화면 읽어보기」로 미리 시험해 보세요.\n" +
+"  · 「🔍 지금 화면에서 찾기 시험」: 그림이 지금 화면에서 몇 % 맞는지, 어디를 찾는지 보여 줘요. 못 찾으면 몇 %로 낮추면 되는지도 알려 줘요.\n" +
+"  · 그림을 여러 장 넣으면 그중 하나라도 보일 때 찾은 걸로 해요 (앞 그림부터).\n\n" +
 "■ 실행 기록\n" +
-"  [기록] 탭에서 언제 몇 바퀴 돌았는지, 어디서 왜 멈췄는지 봐요. 조건 때문에 멈추면 그 순간 화면 사진도 남아요.\n\n" +
+"  [기록] 탭에서 언제 몇 바퀴 돌았는지, 어디서 왜 멈췄는지 봐요. 조건 때문에 멈추면 그 순간 화면 사진도 남아요.\n" +
+"  [설정]의 「멈추면 알림」을 켜 두면 조건이나 문제로 멈출 때 소리와 윈도우 알림으로 알려 줘요. 알림을 누르면 [기록]이 열려요.\n\n" +
 "■ 키 방식\n" +
 "  누르면 시작/다시 누르면 정지 · 누르고 있는 동안만 · 누를 때마다 처음부터\n" +
 "  시작 키로 마우스 휠버튼·옆버튼(앞으로/뒤로)도 쓸 수 있어요.\n\n" +

@@ -146,6 +146,13 @@ namespace KeyMacroPro
                             });
                     }
                     catch { }
+                    try
+                    {
+                        bool done = (s.TStopMode == 1 && Loops >= Math.Max(1, s.TRepeat)) || (s.TStopMode == 2 && Elapsed.TotalSeconds >= s.TSec);
+                        int k = res == 3 ? 3 : res == 0 && done ? 0 : 1;
+                        eng.EndAlert("과녁 실행", k, detail, Elapsed.TotalSeconds, Loops);
+                    }
+                    catch { }
                     try { Input.Button(0, false); } catch { }
                     if (s.TReturnMouse) Input.MoveTo(home.X, home.Y);
                     On = false; Cur = -1;

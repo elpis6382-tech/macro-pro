@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
@@ -44,7 +45,7 @@ namespace KeyMacroPro
                     return Hex(a.Rgb) + " 색 " + (a.RX1 >= 0 && a.RX2 > a.RX1 ? "영역에서 찾기" : Pos(a.X, a.Y) + "에서 확인") +
                            (a.ClickFound ? " · 찾으면 클릭" : "") + Wait(a) + Branch(a);
                 case T.Image:
-                    return Path.GetFileName(a.Path ?? "") + " · " + a.Thr + "% " + (a.RX1 >= 0 && a.RX2 > a.RX1 ? "(영역)" : "(전체 화면)") +
+                    return Path.GetFileName(a.Path ?? "") + (a.Imgs().Count > 1 ? " 외 " + (a.Imgs().Count - 1) + "장 (하나라도)" : "") + " · " + a.Thr + "% " + (a.RX1 >= 0 && a.RX2 > a.RX1 ? "(영역)" : "(전체 화면)") +
                            (a.ClickFound ? " · 찾으면 클릭" : "") + Wait(a) + Branch(a);
                 case T.Ocr:
                     return "\"" + (a.Text ?? "") + "\" 글자" + (a.Match == 1 ? " (줄 전체가 똑같이)" : "") + " · " + (a.RX1 >= 0 && a.RX2 > a.RX1 ? "(영역)" : "(전체 화면)") +
@@ -122,6 +123,7 @@ namespace KeyMacroPro
             {
                 foreach (var c in commit) c();
                 A.Type = typeOrder[typeBox.SelectedIndex];
+                testRes = null;
                 Build();
             };
             Build();
@@ -350,6 +352,211 @@ namespace KeyMacroPro
             });
         }
 
+        // ---------- 그림 찾기: 그림 여러 장 ----------
+        void ImageRows()
+        {
+            var imgs = A.Imgs();
+            var strip = new Flow();
+            for (int i = 0; i < imgs.Count; i++)
+            {
+                int idx = i; string path = imgs[i];
+                var pic = new PictureBox { Size = new Size(Th.P(100), Th.P(66)), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Th.Panel2, Margin = new Padding(Th.P(2)), Cursor = Cursors.Hand };
+                try { if (File.Exists(path)) using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) pic.Image = new Bitmap(Image.FromStream(fs)); } catch { }
+                pic.Paint += (s, e) =>
+                {
+                    string lab = (idx + 1) + (File.Exists(path) ? "" : " 없음");
+                    using (var f = new Font(Th.FS, FontStyle.Bold))
+                    {
+                        var sz = e.Graphics.MeasureString(lab, f);
+                        using (var bg = new SolidBrush(Color.FromArgb(200, 0, 0, 0))) e.Graphics.FillRectangle(bg, 0, 0, sz.Width + 6, sz.Height + 2);
+                        e.Graphics.DrawString(lab, f, Brushes.White, 3, 1);
+                    }
+                };
+                new ToolTip().SetToolTip(pic, path + "\n누르면 순서 바꾸기·빼기");
+                pic.Click += (s, e) =>
+                {
+                    var m = new ContextMenuStrip { BackColor = Th.Panel, ForeColor = Th.Text, Font = Th.F };
+                    if (idx > 0) m.Items.Add("맨 앞으로 (먼저 찾기)", null, (a, b) => { foreach (var c in commit) c(); var l = A.Imgs(); l.RemoveAt(idx); l.Insert(0, path); A.SetImgs(l); testRes = null; Build(); });
+                    m.Items.Add("이 그림 빼기", null, (a, b) => { foreach (var c in commit) c(); var l = A.Imgs(); l.RemoveAt(idx); A.SetImgs(l); testRes = null; Build(); });
+                    m.Items.Add("파일 있는 폴더 열기", null, (a, b) => { try { Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { } });
+                    m.Items.Add(new ToolStripSeparator());
+                    m.Items.Add("취소");
+                    m.Show(pic, new Point(0, pic.Height));
+                };
+                strip.Add(pic);
+            }
+            Action<string> add = f =>
+            {
+                if (string.IsNullOrEmpty(f)) return;
+                foreach (var c in commit) c();
+                var l = A.Imgs(); if (!l.Contains(f)) l.Add(f); A.SetImgs(l);
+                testRes = null; Build();
+            };
+            if (imgs.Count == 0) Row("찾을 그림", Th.L("아직 없어요 — 아래에서 자르거나 파일을 고르세요", Th.FS, Th.Sub));
+            else Row(imgs.Count == 1 ? "찾을 그림" : "찾을 그림 " + imgs.Count + "장", strip);
+            var cap = new Btn(imgs.Count == 0 ? "✂ 화면에서 자르기" : "✂ 한 장 더 자르기", Th.Accent);
+            cap.Click += (s, e) =>
+            {
+                Rectangle r; Bitmap bm;
+                if (CaptureForm.Pick(this, "찾을 그림 부분을 드래그하세요", out r, out bm))
+                {
+                    string f = Path.Combine(Store.ImageDir, "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
+                    bm.Save(f, System.Drawing.Imaging.ImageFormat.Png); bm.Dispose();
+                    add(f);
+                }
+            };
+            var browse = new Btn(imgs.Count == 0 ? "📁 파일" : "📁 파일 더하기", Th.Line);
+            browse.Click += (s, e) =>
+            {
+                using (var d = new OpenFileDialog { Filter = "이미지|*.png;*.bmp;*.jpg;*.jpeg;*.gif|모든 파일|*.*", InitialDirectory = Store.ImageDir })
+                    if (d.ShowDialog(this) == DialogResult.OK) add(d.FileName);
+            };
+            Row(imgs.Count == 0 ? "" : "더하기", cap, browse);
+            if (imgs.Count >= 1) Info(imgs.Count == 1 ? "그림을 여러 장 넣으면 그중 하나라도 보일 때 찾은 걸로 해요. (앞 그림부터 찾아요)" : "이 중 하나라도 보이면 찾은 걸로 해요. 앞 그림부터 찾아요. 그림을 누르면 순서를 바꾸거나 뺄 수 있어요.");
+            checks.Add(() => A.Imgs().Count == 0 ? "찾을 그림을 넣어 주세요." : null);
+        }
+
+        // ---------- 그림 찾기 시험 ----------
+        class TestOut { public Bitmap Shot; public Point Origin; public List<string> Lines = new List<string>(); public bool AnyFound; public int Top, Other, Sug = -1; public long Ms; public Bitmap View; public string Tip; }
+        TestOut testRes;
+        int testY;
+
+        void TestRows()
+        {
+            var btn = new Btn("🔍 지금 화면에서 찾기 시험", Th.Accent);
+            btn.Click += (s, e) => RunTest(btn, null, -1);
+            testY = rowY;
+            Row("시험", btn, Th.L("이 창을 잠깐 숨기고 지금 화면에서 찾아봐요", Th.FS, Th.Sub));
+            var r = testRes;
+            if (r == null) return;
+            var head = Th.L(r.AnyFound ? "✔ 지금 설정으로 찾아요" : "✘ 지금 설정으로는 못 찾아요", Th.FB, r.AnyFound ? Th.Good : Th.Bad);
+            Row("", head);
+            var txt = Th.L(string.Join("\r\n", r.Lines), Th.FS, Th.Text); txt.MaximumSize = new Size(Th.P(430), 0);
+            Row("", txt);
+            if (r.Tip != null) { var tl = Th.L(r.Tip, Th.FS, Th.Sub); tl.MaximumSize = new Size(Th.P(430), 0); Row("", tl); }
+            if (r.Sug > 0)
+            {
+                var set = new Btn(r.Sug + "%로 바꾸기", Th.Accent);
+                set.Click += (s, e) => RunTest(set, r.Shot, r.Sug);
+                Row("", set);
+            }
+            if (r.View != null)
+            {
+                var pv = new PictureBox { Image = r.View, Size = new Size(Th.P(430), Math.Min(Th.P(240), (int)((long)Th.P(430) * r.View.Height / Math.Max(1, r.View.Width)))), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Th.Panel2 };
+                Row("", pv);
+            }
+        }
+
+        // shot이 있으면 그 화면으로 다시 계산 (일치율 바꿨을 때)
+        void RunTest(Btn b, Bitmap reuse, int newThr)
+        {
+            foreach (var c in commit) c();
+            if (newThr > 0) A.Thr = newThr;   // 「N%로 바꾸기」: 칸의 옛 값보다 이걸로
+            var imgs = A.Imgs();
+            if (imgs.Count == 0) { MessageBox.Show(this, "먼저 찾을 그림을 넣어 주세요.", "그림 찾기 시험"); return; }
+            var area = Finder.Region(A.RX1, A.RY1, A.RX2, A.RY2);
+            Bitmap shot = reuse;
+            if (shot == null)
+            {
+                double op = Opacity; var own = Owner; double oop = own == null ? 1 : own.Opacity;
+                Opacity = 0; if (own != null) own.Opacity = 0; Refresh(); if (own != null) own.Refresh();
+                System.Threading.Thread.Sleep(250);
+                try { shot = Finder.Capture(area); } catch { }
+                Opacity = op; if (own != null) own.Opacity = oop;
+                if (shot == null) { MessageBox.Show(this, "화면을 못 찍었어요.", "그림 찾기 시험"); return; }
+            }
+            b.Enabled = false; b.Text = "찾는 중…";
+            int thr = A.Thr, tol = A.Tol; var origin = area.Location;
+            var old = testRes;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                var r = new TestOut { Shot = shot, Origin = origin };
+                var marks = new List<Tuple<Rectangle, bool, string>>();
+                try
+                {
+                    for (int i = 0; i < imgs.Count; i++)
+                    {
+                        string pre = imgs.Count > 1 ? (i + 1) + "번 그림: " : "";
+                        if (!Finder.Exists(imgs[i])) { r.Lines.Add(pre + "그림 파일이 없어요"); continue; }
+                        var sw = Stopwatch.StartNew();
+                        Point f; bool ok = Finder.FindImageIn(shot, origin, imgs[i], thr, tol, out f);
+                        r.Ms += sw.ElapsedMilliseconds;
+                        var bst = Finder.Best(shot, origin, imgs[i], tol);
+                        int pct = bst == null ? 0 : bst.Pct;
+                        if (bst != null) { r.Top = Math.Max(r.Top, pct); r.Other = Math.Max(r.Other, bst.Other); }
+                        if (ok) r.AnyFound = true;
+                        r.Lines.Add(pre + (ok ? "찾음" : "못 찾음") + " · 가장 비슷한 곳 " + pct + "%" + (ok ? " · 위치 " + f.X + ", " + f.Y : ""));
+                        var sz = Finder.SizeOf(imgs[i]);
+                        Point at = ok ? f : bst == null ? Point.Empty : bst.At;
+                        if (ok || (bst != null && pct >= 50)) marks.Add(Tuple.Create(new Rectangle(at.X - sz.Width / 2 - origin.X, at.Y - sz.Height / 2 - origin.Y, sz.Width, sz.Height), ok, (imgs.Count > 1 ? (i + 1) + " " : "") + pct + "%" + (ok ? " ✔" : "")));
+                    }
+                    r.Lines.Add("설정 일치율 " + thr + "% · 찾는 데 " + (r.Ms < 1000 ? r.Ms + "ms" : (r.Ms / 1000.0).ToString("0.0") + "초"));
+                    if (r.Other > 0) r.Lines.Add("다른 곳 중 가장 비슷한 곳 " + r.Other + "%");
+                    // 못 찾았으면 몇 %로 낮추면 찾는지 실제 찾기로 확인
+                    if (!r.AnyFound && r.Top >= 52)
+                        for (int t = Math.Min(thr - 1, r.Top - 2); t >= Math.Max(50, r.Top - 12) && r.Sug < 0; t -= 2)
+                            foreach (var p in imgs) { Point q; if (Finder.FindImageIn(shot, origin, p, t, tol, out q)) { r.Sug = t; break; } }
+                    if (r.AnyFound && r.Other >= thr - 3) r.Tip = "다른 곳도 " + r.Other + "%라서 엉뚱한 곳을 찾을 수 있어요. 일치율을 " + Math.Min(100, r.Other + 5) + "% 이상으로 높이거나 영역을 좁히세요.";
+                    else if (!r.AnyFound && r.Sug > 0 && r.Sug <= r.Other + 3) r.Tip = r.Sug + "%로 낮추면 찾지만, 다른 곳도 " + r.Other + "%라 헷갈릴 수 있어요. 영역을 좁히는 게 좋아요.";
+                    else if (!r.AnyFound && r.Sug > 0) r.Tip = r.Sug + "%로 낮추면 이 화면에서 찾아요.";
+                    else if (!r.AnyFound) r.Tip = "많이 달라요. 그림을 이 화면에서 다시 잘라 보세요.";
+                    r.View = TestView(shot, marks);
+                }
+                catch (Exception ex) { r.Lines.Add("시험 중 오류: " + ex.Message); }
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (IsDisposed) return;
+                        testRes = r; Build();
+                        if (old != null && old.View != null) old.View.Dispose();
+                        if (old != null && old.Shot != null && old.Shot != r.Shot) old.Shot.Dispose();
+                        body.AutoScrollPosition = new Point(0, Math.Max(0, testY - Th.P(10)));
+                    }));
+                }
+                catch { }
+            });
+        }
+
+        // 찾은 자리 둘레를 잘라서 네모를 그린 미리보기
+        static Bitmap TestView(Bitmap shot, List<Tuple<Rectangle, bool, string>> marks)
+        {
+            Rectangle crop;
+            if (marks.Count == 0) crop = new Rectangle(0, 0, shot.Width, shot.Height);
+            else
+            {
+                crop = marks[0].Item1;
+                foreach (var m in marks) crop = Rectangle.Union(crop, m.Item1);
+                int pad = Math.Max(120, Math.Max(crop.Width, crop.Height));
+                crop.Inflate(pad, pad / 2 + 30);
+                crop.Intersect(new Rectangle(0, 0, shot.Width, shot.Height));
+            }
+            var v = new Bitmap(crop.Width, crop.Height);
+            using (var g = Graphics.FromImage(v))
+            {
+                g.DrawImage(shot, new Rectangle(0, 0, crop.Width, crop.Height), crop, GraphicsUnit.Pixel);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var f = new Font("Malgun Gothic", 11, FontStyle.Bold))
+                    foreach (var m in marks)
+                    {
+                        var rc = m.Item1; rc.Offset(-crop.X, -crop.Y);
+                        var col = m.Item2 ? Color.FromArgb(46, 204, 113) : Color.FromArgb(255, 152, 0);
+                        using (var pen = new Pen(col, 3)) g.DrawRectangle(pen, rc);
+                        var sz = g.MeasureString(m.Item3, f);
+                        float ly = rc.Y - sz.Height - 2 < 0 ? rc.Bottom + 2 : rc.Y - sz.Height - 2;
+                        using (var br = new SolidBrush(col)) g.FillRectangle(br, rc.X, ly, sz.Width + 6, sz.Height);
+                        g.DrawString(m.Item3, f, Brushes.Black, rc.X + 3, ly);
+                    }
+            }
+            return v;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            if (testRes != null) { if (testRes.View != null) testRes.View.Dispose(); if (testRes.Shot != null) testRes.Shot.Dispose(); testRes = null; }
+        }
+
         // ---------- 종류별 화면 ----------
         void Build()
         {
@@ -446,42 +653,12 @@ namespace KeyMacroPro
                     break;
                 case T.Image:
                     {
-                        var pic = new PictureBox { Size = new Size(Th.P(160), Th.P(90)), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Th.Panel2, Margin = new Padding(Th.P(2)) };
-                        var path = Txt(A.Path, v => A.Path = v, 240);
-                        Action load = () =>
-                        {
-                            try
-                            {
-                                if (pic.Image != null) { pic.Image.Dispose(); pic.Image = null; }
-                                if (File.Exists(path.Text)) using (var fs = new FileStream(path.Text, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) pic.Image = new Bitmap(Image.FromStream(fs));
-                            }
-                            catch { }
-                        };
-                        path.TextChanged += (s, e) => load();
-                        var browse = new Btn("📁 파일", Th.Line);
-                        browse.Click += (s, e) =>
-                        {
-                            using (var d = new OpenFileDialog { Filter = "이미지|*.png;*.bmp;*.jpg;*.jpeg;*.gif|모든 파일|*.*", InitialDirectory = Store.ImageDir })
-                                if (d.ShowDialog(this) == DialogResult.OK) path.Text = d.FileName;
-                        };
-                        var cap = new Btn("✂ 화면에서 자르기", Th.Accent);
-                        cap.Click += (s, e) =>
-                        {
-                            Rectangle r; Bitmap bm;
-                            if (CaptureForm.Pick(this, "찾을 그림 부분을 드래그하세요", out r, out bm))
-                            {
-                                string f = Path.Combine(Store.ImageDir, "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
-                                bm.Save(f, System.Drawing.Imaging.ImageFormat.Png); bm.Dispose();
-                                path.Text = f;
-                            }
-                        };
-                        Row("이미지 파일", path, browse, cap);
-                        Row("미리보기", pic);
-                        load();
+                        ImageRows();
                         Row("일치율", Num(A.Thr, 50, 100, 1, v => A.Thr = v), Th.L("%  (낮추면 덜 비슷해도 찾음)", Th.FS, Th.Sub));
                         Row("색 오차", Num(A.Tol, 0, 120, 1, v => A.Tol = v), Th.L("화면 밝기가 조금 달라도 찾게", Th.FS, Th.Sub));
                         RegionRow();
                         Info("영역을 좁히면 훨씬 빨리 찾아요. PNG의 투명한 부분은 무시돼요.");
+                        TestRows();
                         TimeoutRow();
                         ClickFoundRows();
                         BranchRows();

@@ -76,6 +76,15 @@ namespace KeyMacroPro
         [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int v);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
         [DllImport("kernel32.dll")] public static extern bool Beep(int freq, int dur);
+        [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+        [StructLayout(LayoutKind.Sequential)] struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
+        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO f);
+        public static void FlashWindow(IntPtr h)
+        {
+            var f = new FLASHWINFO { hwnd = h, dwFlags = 3 | 12, uCount = 5 };   // 창+작업표시줄, 앞으로 올 때까지
+            f.cbSize = (uint)Marshal.SizeOf(f);
+            FlashWindowEx(ref f);
+        }
 
         public static bool IsWindows { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
 
