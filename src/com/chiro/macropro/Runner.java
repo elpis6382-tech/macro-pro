@@ -22,6 +22,7 @@ interface Host {
     void step(Runner r, int idx);
     void finished(Runner r);
     boolean group(List<Act> acts);
+    boolean taps(List<int[]> pts);      // 여러 자리를 한 동작으로 이어서 누르기
 }
 
 final class Runner implements Runnable {
@@ -144,6 +145,9 @@ final class Runner implements Runnable {
                 if (j > i) { h.group(new java.util.ArrayList<>(acts.subList(i, j + 1))); i = j; continue; }
             }
             int res = -1;
+            // 화면을 바꿀 수 있는 동작 뒤에는 새로 찍어서 보기
+            if (!(T.COLOR.equals(a.type) || T.IMAGE.equals(a.type) || T.OCR.equals(a.type) || T.TAP.equals(a.type) || T.LABEL.equals(a.type) || T.GOTO.equals(a.type) || T.LOOP.equals(a.type) || T.LOOPEND.equals(a.type) || T.DELAY.equals(a.type) && scale(a.ms) < 50)) dropFrame();
+            curAct = a;
             switch (a.type) {
                 case T.TAP: {
                     int n = Math.max(1, a.count);
@@ -258,10 +262,33 @@ final class Runner implements Runnable {
         try { return poll0(timeout, c); } finally { seeking = false; }
     }
 
+    // ---- 빠르게 찾기: 화면 찍기는 안드로이드가 0.36초에 한 번만 허락해서, 줄마다 새로 찍으면 「속도」를 아무리 올려도 느림 ----
+    private Shot frame; private long frameAt;
+    private final java.util.IdentityHashMap<Act, Boolean> used = new java.util.IdentityHashMap<>();   // 이 화면을 이미 본 줄
+    private final List<int[]> hot = new java.util.ArrayList<>();                                       // 계속 누를 자리
+    private final HashMap<String, Point> lastHit = new HashMap<>();
+    private Act curAct;
+
+    private Shot fresh() {
+        // 다음 화면을 찍을 수 있을 때까지 노는 대신 찾은 자리를 계속 누름
+        while (!hot.isEmpty() && !stopped() && System.currentTimeMillis() - frameAt < 330) if (!h.taps(hot)) break;
+        hot.clear(); used.clear();
+        frame = h.shot(); frameAt = System.currentTimeMillis();
+        return frame;
+    }
+    private void dropFrame() { frame = null; hot.clear(); }
+    private Shot see() {
+        Act a = curAct;
+        boolean ok = m.turbo && a != null && frame != null && System.currentTimeMillis() - frameAt < 600 && !used.containsKey(a);
+        Shot s = ok ? frame : fresh();
+        if (a != null) used.put(a, true);
+        return s;
+    }
+
     private Point poll0(int timeout, Check c) {
         long end = System.currentTimeMillis() + Math.max(0, timeout);
         while (!stopped()) {
-            Shot s = h.shot();
+            Shot s = see();
             if (s != null) { Point p = c.run(s); if (p != null) return p; }
             if (timeout <= 0 || System.currentTimeMillis() >= end) return null;
             if (!waitMs(50)) return null;
@@ -271,6 +298,7 @@ final class Runner implements Runnable {
 
     private void clickAt(Act a, Point p) {
         h.tap(p.x + a.offX, p.y + a.offY, 40);
+        if (a.rapid) hot.add(new int[]{p.x + a.offX, p.y + a.offY});
         if (a.mode == 3) { waitMs(80); h.tap(p.x + a.offX, p.y + a.offY, 40); }
     }
 
@@ -302,8 +330,15 @@ final class Runner implements Runnable {
         Point p = poll(a.timeout, s -> {
             Rect r = Finder.area(s, a.rx1, a.ry1, a.rx2, a.ry2);
             for (int i = 0; i < ts.size(); i++) {
-                Point q = Finder.findImage(s, ts.get(i), r, a.thr, a.tol);
-                if (q != null) { which[0] = i; return q; }
+                // 지난번에 찾은 자리부터 (화면 전체를 뒤지지 않아서 훨씬 빠름)
+                Finder.Tpl t = ts.get(i); String key = ps.get(0) + "#" + i + "#" + s.w; Point old = m.turbo ? lastHit.get(key) : null, q = null;
+                if (old != null) {
+                    int x0 = old.x - t.w / 2 - 6, y0 = old.y - t.h / 2 - 6;
+                    Rect n = new Rect(Math.max(r.left, x0), Math.max(r.top, y0), Math.min(r.right, x0 + t.w + 13), Math.min(r.bottom, y0 + t.h + 13));
+                    if (n.right - n.left >= t.w && n.bottom - n.top >= t.h) q = Finder.findImage(s, t, n, a.thr, a.tol);
+                }
+                if (q == null) q = Finder.findImage(s, t, r, a.thr, a.tol);
+                if (q != null) { which[0] = i; lastHit.put(key, q); return q; }
             }
             return null;
         });

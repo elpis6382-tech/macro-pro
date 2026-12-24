@@ -145,7 +145,7 @@ public class Svc extends AccessibilityService implements Host {
         return new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, d)).build();
     }
 
-    @Override public boolean tap(int x, int y, int hold) { return gesture(tapG(x, y, hold), hold); }
+    @Override public boolean tap(int x, int y, int hold) { boolean ok = gesture(tapG(x, y, hold), hold); if (ok) touches++; return ok; }
     @Override public boolean path(int[] xs, int[] ys, int ms) { return gesture(pathG(xs, ys, ms), ms); }
     @Override public void global(int id) { performGlobalAction(id); }
 
@@ -223,6 +223,7 @@ public class Svc extends AccessibilityService implements Host {
     }
 
     @Override public void finished(Runner r) {
+        lastPass = r.pass; lastMs = Math.max(0, r.endedAt - r.startedAt);
         main.post(() -> { if (runner == r) runner = null; if (panel != null) buildBar(); changed(); });
         int k = r.result();
         if (k == 2 || k == 3 || (k == 0 && Store.s.notifyEnd == 2)) {
@@ -282,6 +283,18 @@ public class Svc extends AccessibilityService implements Host {
             lp.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
             try { wm.addView(v, lp); awake = v; } catch (Exception ignored) { }
         } else { removeView(awake); awake = null; }
+    }
+
+    volatile int touches;    // 이번 실행에서 누른 횟수
+    @Override public boolean taps(List<int[]> pts) {
+        GestureDescription.Builder b = new GestureDescription.Builder(); int at = 0, n = 0;
+        for (int[] q : pts) {
+            if (n >= GestureDescription.getMaxStrokeCount()) break;
+            Path p = new Path(); p.moveTo(Math.max(0, q[0]), Math.max(0, q[1]));
+            b.addStroke(new GestureDescription.StrokeDescription(p, at, 34)); at += 40; n++;
+        }
+        if (n == 0) return false;
+        boolean ok = gesture(b.build(), at); if (ok) touches += n; return ok;
     }
 
     // ===================== 화면 캡처 =====================
@@ -381,10 +394,12 @@ public class Svc extends AccessibilityService implements Host {
         Runner old = runner;
         if (old != null) { old.stop(); old.join(500); }
         Runner r = new Runner(this, m);
-        runner = r;
+        runner = r; lastRunner = r; lastAdv = true; touches = 0;
         r.start();
-        if (panel != null) buildBar(); changed();
+        // 막대가 꺼져 있어도 켜자마자 상태 카드가 보이게
+        if (panel == null) showPanel(); else buildBar(); changed();
     }
+    Runner lastRunner; boolean lastAdv;
     void stopMacro() { Runner r = runner; if (r != null) r.stop(); }
     boolean running() { Runner r = runner; return r != null && r.alive; }
     void toggleSelected() { if (running()) stopMacro(); else startMacro(Store.selected()); }
@@ -494,7 +509,7 @@ public class Svc extends AccessibilityService implements Host {
     static final String[] BAR_ALL = {"add", "swipe", "curve", "pinch", "minus", "rec", "save", "list", "gear", "eye"};
     static final String[] BAR_NAMES = {"◉ 과녁 추가 (길게: 종류 고르기)", "스와이프 추가", "곡선 그리기", "핀치 확대·축소 추가", "－ 마지막 과녁 지우기", "녹화해서 과녁 만들기", "저장 · 불러오기", "과녁 목록 편집", "설정 열기", "과녁 숨기기 / 보이기"};
     TextView pInfo; Ico pPause;
-    TextView rLoop, rStep, rTime;   // 과녁 실행 중 상태 카드
+    TextView rLoop, rStep, rTime, rTouch;   // 실행 중 상태 카드
     final Handler tick = new Handler(Looper.getMainLooper());
     final Runnable ticker = new Runnable() { public void run() { updatePanel(); if (active()) tick.postDelayed(this, 500); } };
     boolean active() { return pointsOn || running() || rec != null; }
@@ -516,7 +531,7 @@ public class Svc extends AccessibilityService implements Host {
         boolean vertical = vertical();
         boolean ring = s.barLook == 0;
         Context c = this;
-        pInfo = null; pPause = null; pState = null; rLoop = rStep = rTime = null;
+        pInfo = null; pPause = null; pState = null; rLoop = rStep = rTime = rTouch = null;
         panel = new LinearLayout(c);
         panel.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         panel.setGravity(Gravity.CENTER);
@@ -531,17 +546,19 @@ public class Svc extends AccessibilityService implements Host {
         pPlay = ico("play", ring);
         pEye = ico(targetsHidden ? "eyeoff" : "eye", ring);
         List<View> items = new ArrayList<>();
-        if (active() && pointsOn) {
-            // 과녁 실행 중: 정지 | 일시정지 | 반복 횟수 · 진행 / 걸린 시간
+        if (pointsOn || running()) {
+            // 실행 중(과녁·고급 매크로): 끄기 스위치 | 일시정지 | 반복 횟수 · 진행 · 터치 수 / 걸린 시간
             panel.setOrientation(LinearLayout.HORIZONTAL);
             panel.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(10), Ui.dp(4));
-            Ico stop = ico("stop", ring); tapDrag(stop, this::playPressed, null);
-            pPause = ico(paused ? "play" : "pause", ring); tapDrag(pPause, this::togglePause, null);
+            Tog stop = new Tog(c, true); quickStop(stop);
+            if (pointsOn) { pPause = ico(paused ? "play" : "pause", ring); tapDrag(pPause, this::togglePause, null); }
             int bb = Math.max(b, Ui.dp(40));
-            panel.addView(stop, new LinearLayout.LayoutParams(bb, bb));
+            panel.addView(stop, new LinearLayout.LayoutParams(Ui.dp(52), bb));
             panel.addView(runDivider(), new LinearLayout.LayoutParams(Ui.dp(1), bb * 6 / 10));
-            panel.addView(pPause, new LinearLayout.LayoutParams(bb, bb));
-            panel.addView(runDivider(), new LinearLayout.LayoutParams(Ui.dp(1), bb * 6 / 10));
+            if (pPause != null) {
+                panel.addView(pPause, new LinearLayout.LayoutParams(bb, bb));
+                panel.addView(runDivider(), new LinearLayout.LayoutParams(Ui.dp(1), bb * 6 / 10));
+            }
             LinearLayout info = Ui.vbox(c);
             info.setPadding(Ui.dp(8), 0, 0, 0);
             LinearLayout top = Ui.hbox(c);
@@ -557,7 +574,8 @@ public class Svc extends AccessibilityService implements Host {
             top.addView(is, isl);
             rStep = Ui.text(c, "0 / 0", 13, Ui.TEXT, true);
             top.addView(rStep, Ui.lpm(-2, -2, 3, 0, 0, 0));
-            info.addView(top);
+            rTouch = Ui.text(c, "터치 0", 13, Ui.TEXT, true); top.addView(rTouch, Ui.lpm(-2, -2, 10, 0, 0, 0));
+            info.addView(top, new LinearLayout.LayoutParams(-2, -2));
             rTime = Ui.text(c, "00:00:00", 22, Ui.TEXT, true);
             rTime.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
             rTime.setIncludeFontPadding(false);
@@ -585,12 +603,14 @@ public class Svc extends AccessibilityService implements Host {
             tick.removeCallbacks(ticker); tick.post(ticker);
             return;
         }
-        items.add(pPlay);
-        tapDrag(pPlay, this::playPressed, () -> { if (level > 0) { setLevel(0); } });
+        // 켜기 스위치 + 횟수·시간은 켜기 전부터 늘 보임 (끈 뒤에는 방금 한 기록)
+        Tog tog = new Tog(c, false); items.add(tog);
+        pState = Ui.text(c, "", 10, Ui.SUB, true); pState.setGravity(Gravity.CENTER); items.add(pState);
+        tapDrag(pState, null, null);
+        tapDrag(tog, this::playPressed, () -> { if (level > 0) { setLevel(0); } });
         if (level < 2) {
             List<String> ids = new ArrayList<>();
             if (level == 0) {
-                if (vertical) { pState = Ui.text(c, "", 9, Ui.SUB, true); pState.setGravity(Gravity.CENTER); items.add(pState); }
                 java.util.Set<String> want = new java.util.HashSet<>(java.util.Arrays.asList((s.barItems == null ? "" : s.barItems).split(",")));
                 for (String id : BAR_ALL) if (want.contains(id)) ids.add(id);
             } else { ids.add("add"); ids.add("eye"); }
@@ -625,10 +645,27 @@ public class Svc extends AccessibilityService implements Host {
             if (need > limit) b = Math.max(Ui.dp(26), (limit - Ui.dp(24)) / Math.max(1, items.size()));
         }
         for (View v : items) {
-            if (v == pState) panel.addView(v, new LinearLayout.LayoutParams(b, -2));
+            if (v == pState) panel.addView(v, new LinearLayout.LayoutParams(Math.max(b, Ui.dp(56)), -2));
+            else if (v instanceof Tog) panel.addView(v, new LinearLayout.LayoutParams(Math.max(b, Ui.dp(52)), Math.max(Ui.dp(32), b)));
             else panel.addView(v, new LinearLayout.LayoutParams(b, b));
         }
         finishBar(px, py, ow, oh);
+    }
+
+    int lastPass; long lastMs;          // 방금 끝난 실행의 횟수·시간
+    // 빠르게 누르는 중에는 떼는 신호가 끊길 수 있어서, 끄기는 닿는 순간 바로
+    @SuppressLint("ClickableViewAccessibility")
+    void quickStop(View v) { v.setOnTouchListener((q, e) -> { if (e.getAction() == MotionEvent.ACTION_DOWN) stopAll(); return true; }); }
+    // 켜짐/꺼짐 스위치
+    static class Tog extends View {
+        final boolean on; final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Tog(Context c, boolean on) { super(c); this.on = on; setContentDescription(on ? "끄기" : "켜기"); }
+        @Override protected void onDraw(Canvas c) {
+            float h = Ui.dp(24), w = Ui.dp(44), x = (getWidth() - w) / 2f, y = (getHeight() - h) / 2f; RectF r = new RectF(x, y, x + w, y + h);
+            p.setStyle(Paint.Style.FILL); p.setColor(on ? Ui.TEXT : Ui.PANEL); c.drawRoundRect(r, h / 2, h / 2, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.dp(2)); p.setColor(Ui.TEXT); r.inset(Ui.dp(1), Ui.dp(1)); c.drawRoundRect(r, h / 2, h / 2, p);
+            p.setStyle(Paint.Style.FILL); p.setColor(on ? Ui.BG : Ui.TEXT); c.drawCircle(on ? x + w - h / 2 : x + h / 2, y + h / 2, Ui.dp(7), p);
+        }
     }
 
     View runDivider() {
@@ -714,6 +751,9 @@ public class Svc extends AccessibilityService implements Host {
     void playPressed() {
         if (rec != null) { stopRecord(); return; }
         if (running() || pointsOn) { stopAll(); return; }
+        // 방금 고급 매크로를 썼거나 과녁이 없으면, 스위치로 그 고급 매크로를 켬
+        Macro adv = lastRunner != null && Store.macros.contains(lastRunner.m) ? lastRunner.m : Store.cur.acts.isEmpty() ? Store.selected() : null;
+        if (adv != null && !adv.acts.isEmpty() && (lastAdv || Store.cur.acts.isEmpty())) { startMacro(adv); return; }
         startPoints();
     }
 
@@ -778,8 +818,16 @@ public class Svc extends AccessibilityService implements Host {
         boolean on = running() || pointsOn;
         // 상태가 바뀌었으면 막대 다시 만들기
         boolean shownRun = pInfo != null || rTime != null;
-        if (shownRun != active() || (rTime != null) != (active() && pointsOn)) { buildBar(); return; }
-        if (rTime != null) {
+        if (shownRun != active() || (rTime != null) != (pointsOn || running())) { buildBar(); return; }
+        if (rTouch != null) rTouch.setText("터치 " + String.format(Locale.KOREA, "%,d", touches));
+        if (rTime != null && !pointsOn) {
+            Runner q = lastRunner;
+            if (q != null) {
+                rLoop.setText(q.pass + (q.m.repeat > 0 ? "/" + q.m.repeat : ""));
+                rStep.setText(q.line + "번 줄 / " + q.m.acts.size());
+                rTime.setText(clock(q.startedAt > 0 ? System.currentTimeMillis() - q.startedAt : 0));
+            }
+        } else if (rTime != null) {
             long el = paused ? pausedAt - runStart - pausedTotal : System.currentTimeMillis() - runStart - pausedTotal;
             rLoop.setText((pointCycle + 1) + (Store.s.stopMode == 1 ? "/" + Store.s.pRepeat : ""));
             rStep.setText(pointIdx + " / " + pointTotal);
@@ -810,7 +858,7 @@ public class Svc extends AccessibilityService implements Host {
             if (pState != null) {
                 if (pointsOn) pState.setText(pointCycle + (Store.s.pRepeat > 0 ? "/" + Store.s.pRepeat : "") + "회");
                 else if (r != null && r.alive) pState.setText(r.line > 0 ? r.line + "번" + (r.seeking ? "🔍" : "") : "고급");
-                else pState.setText(Store.cur.acts.size() + "개");
+                else pState.setText((lastAdv || Store.cur.acts.isEmpty() && !Store.macros.isEmpty() ? "꺼짐·고급\n" : "꺼짐\n") + lastPass + "회\n" + clock(lastMs));
             }
         }
         boolean keep = Store.s.keepOn && (on || rec != null);
@@ -1472,10 +1520,10 @@ public class Svc extends AccessibilityService implements Host {
     void startPoints() {
         List<Act> acts = new ArrayList<>(Store.cur.acts);
         if (acts.isEmpty()) { toast("＋를 눌러 누를 곳(과녁)을 먼저 추가하세요"); return; }
-        stopMacro();
+        stopMacro(); lastAdv = false;
         closeEditor();
         Settings s0 = Store.s;
-        pointsOn = true; paused = false; pointCycle = 0; pointIdx = 0; pointTotal = acts.size(); pausedTotal = 0;
+        pointsOn = true; paused = false; pointCycle = 0; pointIdx = 0; pointTotal = acts.size(); pausedTotal = 0; touches = 0;
         countdown = Math.max(0, s0.startDelay);
         runStart = System.currentTimeMillis();
         setTargetsTouch(false);
@@ -1525,6 +1573,7 @@ public class Svc extends AccessibilityService implements Host {
                 boolean done2 = (s.stopMode == 1 && s.pRepeat > 0 && pointCycle >= s.pRepeat) || (s.stopMode == 2 && el2 >= s.stopSec * 1000L);
                 if (done2 && s.notifyEnd == 2) alertEnd("과녁 실행이 끝났어요", RunLog.dur((int) Math.max(0, Math.min(Integer.MAX_VALUE, el2))) + " · " + pointCycle + "회");
             } catch (Throwable ignored) { }
+            lastPass = pointCycle; lastMs = Math.max(0, (paused ? pausedAt : System.currentTimeMillis()) - runStart - pausedTotal);
             pointsOn = false; paused = false; countdown = 0;
             main.post(() -> { setTargetsTouch(true); buildBar(); changed(); });
         }, "points");
@@ -1570,7 +1619,7 @@ public class Svc extends AccessibilityService implements Host {
                 max = (int) Math.max(max, d); count++;
             }
         }
-        if (count > 0) gesture(b.build(), max);
+        if (count > 0 && gesture(b.build(), max)) touches += list.size();
     }
 
     void stopPoints() { pointsOn = false; paused = false; if (pointTh != null) pointTh.interrupt(); }

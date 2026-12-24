@@ -339,7 +339,7 @@ public class MainActivity extends Activity {
                 .setItems(new String[]{"📂 파일에서 불러오기", "📋 복사한 글에서 불러오기"}, (d, w) -> { if (w == 0) importFile(); else importClip(); }).setNegativeButton("취소", null).show());
         top.addView(add, Ui.weight(1)); top.addView(imp, Ui.weight(1));
         box.addView(top, Ui.lpm(-1, -2, 9, 4, 9, 4));
-        box.addView(tip("조건·이미지 찾기·녹화가 들어가는 매크로예요. ▶를 누르면 1초 뒤 실행되고, 멈출 땐 도구 막대의 ■. 카드를 누르면 편집해요."), Ui.lpm(-1, -2, 14, 0, 14, 4));
+        box.addView(tip("조건·이미지 찾기·녹화가 들어가는 매크로예요. ▶를 누르면 바로 실행되고 횟수·터치 수·시간이 떠요. 멈출 땐 막대의 스위치. 카드를 누르면 편집해요."), Ui.lpm(-1, -2, 14, 0, 14, 4));
 
         Svc s = Svc.I;
         for (int i = 0; i < Store.macros.size(); i++) {
@@ -365,7 +365,7 @@ public class MainActivity extends Activity {
                 if (!need()) return;
                 Store.s.selected = idx; Store.save();
                 if (run) { Svc.I.stopMacro(); return; }
-                startOutside(() -> Svc.I.startMacro(m), "1초 뒤 시작해요");
+                startOutside(() -> Svc.I.startMacro(m), null);
             });
             r.addView(play, Ui.lp(Ui.dp(56), Ui.dp(48)));
             c.addView(r);
@@ -379,9 +379,9 @@ public class MainActivity extends Activity {
 
     // 앱을 뒤로 보내고 잠시 뒤 실행
     void startOutside(Runnable r, String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        if (msg != null) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         moveTaskToBack(true);
-        h.postDelayed(() -> { if (Svc.I != null) r.run(); }, 1000);
+        h.postDelayed(() -> { if (Svc.I != null) r.run(); }, 300);
     }
 
     void importClip() {
@@ -434,6 +434,9 @@ public class MainActivity extends Activity {
         Ui.NumBox sp = Ui.num(this, m.speed, 10, 1000, 10, 170);
         sp.onChange = () -> { m.speed = sp.value; Store.save(); };
         c.addView(Ui.row(this, "속도 % (200 = 2배 빠르게)", sp));
+        c.addView(tip("속도는 「대기」 시간만 줄여요. 그림·글자 찾기는 화면을 찍는 시간(약 0.36초)이 있어서 아래 스위치가 더 중요해요."));
+        android.widget.Switch tb = Ui.sw(this, m.turbo); tb.setOnCheckedChangeListener((v, on) -> { m.turbo = on; Store.save(); });
+        c.addView(Ui.row(this, "화면 한 장으로 여러 줄 찾기 (빠름)", tb));
         Ui.NumBox jt = Ui.num(this, m.jitter, 0, 300, 1, 170);
         jt.onChange = () -> { m.jitter = jt.value; Store.save(); };
         c.addView(Ui.row(this, "모든 터치 위치 흔들림 ±px", jt));
@@ -499,7 +502,7 @@ public class MainActivity extends Activity {
             startOutside(() -> Svc.I.startRecord(m), "녹화할 앱으로 가서 터치하세요. 끝은 플로팅 ■");
         });
         TextView test = Ui.btn(this, "▶ 실행", Ui.GOOD);
-        test.setOnClickListener(v -> { if (!need()) return; startOutside(() -> Svc.I.startMacro(m), "1초 뒤 실행해요"); });
+        test.setOnClickListener(v -> { if (!need()) return; startOutside(() -> Svc.I.startMacro(m), null); });
         btns.addView(add, Ui.weight(1.3f)); btns.addView(rec, Ui.weight(1)); btns.addView(test, Ui.weight(1));
         ac.addView(btns, Ui.lpm(-1, -2, 0, 10, 0, 0));
         box.addView(ac, Ui.cardLp());

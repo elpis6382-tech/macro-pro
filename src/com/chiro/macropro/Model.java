@@ -55,6 +55,7 @@ final class T {
 }
 
 class Act {
+    public boolean rapid = false;      // 찾으면 다음 화면을 볼 때까지 계속 누르기 (캐릭터 칸처럼)
     public String type = T.TAP;
     public int x = 540, y = 1200, x2 = 540, y2 = 600;
     public int ms = 100, rand = 0, count = 1;
@@ -98,6 +99,7 @@ class Macro {
     public String name = "새 매크로";
     public boolean enabled = true;
     public int repeat = 1, repeatDelay = 0, speed = 100, jitter = 0;
+    public boolean turbo = true;       // 화면 한 장으로 이어지는 찾기 줄들을 한꺼번에
     public String onlyPkg = "", onlyName = "";
     public int trig = 0;
     public String trigTime = "09:00";
