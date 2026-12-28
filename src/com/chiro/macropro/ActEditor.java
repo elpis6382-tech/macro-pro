@@ -200,6 +200,7 @@ final class ActEditor {
     void clickFound() {
         add(Ui.row(a, "찾으면 그 위치 터치", sw(act.clickFound, v -> act.clickFound = v),
                 spin(new String[]{"한 번", "두 번 (더블)"}, act.mode == 3 ? 1 : 0, v -> act.mode = v == 1 ? 3 : 0)));
+        add(Ui.row(a, "계속 누르기 (캐릭터 칸처럼 빨리 여러 번)", sw(act.rapid, v -> act.rapid = v)));
         add(Ui.row(a, "터치 위치 보정 (px)", Ui.text(a, "X", 14, Ui.TEXT, true), num(act.offX, -2000, 2000, 1, 120, v -> act.offX = v),
                 Ui.text(a, "Y", 14, Ui.TEXT, true), num(act.offY, -2000, 2000, 1, 120, v -> act.offY = v)));
     }

@@ -17,6 +17,7 @@ public class Tst {
     public String fgPkg() { return fg; }
     public void step(Runner r, int i) { }
     public void finished(Runner r) { }
+    public boolean taps(List<int[]> l) { for (int[] q : l) { log.add("hot " + q[0] + "," + q[1]); try { Thread.sleep(40); } catch (Exception e) {} } return true; }
     public boolean group(List<Act> l) { log.add("group " + l.size()); return true; }
   }
   static Act act(String t) { Act a = new Act(); a.type = t; return a; }
