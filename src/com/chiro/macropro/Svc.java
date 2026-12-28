@@ -335,7 +335,7 @@ public class Svc extends AccessibilityService implements Host {
                         int cw = Math.min(sw.getWidth(), W - x0), ch = Math.min(sw.getHeight(), H - y0);
                         if (cw > 0 && ch > 0) sw.getPixels(px, y0 * W + x0, W, 0, 0, cw, ch);
                         sw.recycle();
-                        out[0] = new Shot(W, H, px);
+                        if (l.getCount() > 0) out[0] = new Shot(W, H, px);
                     } catch (Throwable ignored) { }
                     l.countDown();
                 }
@@ -345,7 +345,7 @@ public class Svc extends AccessibilityService implements Host {
         try { l.await(3, TimeUnit.SECONDS); } catch (InterruptedException e) { return null; }
         lastShot = System.currentTimeMillis();
         lastShotMode = out[0] != null ? "window " + wb.toShortString() : "window fail " + err[0];
-        return out[0];
+        l.countDown(); Shot s = out[0]; out[0] = null; return s;
     }
 
     synchronized Shot shot(boolean keep) {
@@ -370,9 +370,9 @@ public class Svc extends AccessibilityService implements Host {
                             Bitmap hw = Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
                             Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
                             hw.recycle(); hb.close();
-                            out[0] = new Shot(sw);
-                            if (!keep) sw.recycle();
-                        } catch (Throwable ignored) { }
+                            Shot s = new Shot(sw); if (!keep) sw.recycle();
+                            if (l.getCount() > 0) out[0] = s;
+                        } catch (OutOfMemoryError e) { err[0] = 3; System.gc(); } catch (Throwable ignored) { }     // 메모리가 모자라면 비우고 다시
                         l.countDown();
                     }
                     @Override public void onFailure(int code) { err[0] = code; l.countDown(); }
@@ -380,7 +380,8 @@ public class Svc extends AccessibilityService implements Host {
             } catch (Throwable t) { return null; }
             try { l.await(3, TimeUnit.SECONDS); } catch (InterruptedException e) { return null; }
             lastShot = System.currentTimeMillis();
-            if (out[0] != null) return out[0];
+            // 콜백은 안드로이드가 한참 뒤에야 놓아줌. 사진(한 장에 10MB)까지 같이 붙들려 메모리가 꽉 차지 않게 비워 둠
+            l.countDown(); Shot s = out[0]; out[0] = null; if (s != null) return s;
             if (err[0] != 3) break; // 3 = 너무 빨리 찍음 → 다시
         }
         return null;
