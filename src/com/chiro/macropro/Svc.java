@@ -145,7 +145,12 @@ public class Svc extends AccessibilityService implements Host {
         return new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, d)).build();
     }
 
-    @Override public boolean tap(int x, int y, int hold) { boolean ok = gesture(tapG(x, y, hold), hold); if (ok) touches++; return ok; }
+    // 냥코대전쟁은 손가락을 1초에 30번만 살펴봄. 떼고 있는 시간이 그 사이(33ms)보다 짧으면 「계속 누르고 있음」으로 보고 0.2초에 한 번만 받아서,
+    // 속도를 올릴수록 오히려 느려짐 (치로 영상 2026-12-28에서 잼). 그래서 냥코에서는 누르는 것도 떼는 것도 40ms쯤은 되게 함
+    private volatile long upAt;
+    private boolean slowEyes() { String p = fg; return p != null && p.startsWith("jp.co.ponos.battlecats"); }
+    private void breathe() { long w = 36 - (android.os.SystemClock.uptimeMillis() - upAt); if (w > 0 && slowEyes()) try { Thread.sleep(w); } catch (InterruptedException ignored) { } }
+    @Override public boolean tap(int x, int y, int hold) { breathe(); if (slowEyes()) hold = Math.max(40, hold); boolean ok = gesture(tapG(x, y, hold), hold); upAt = android.os.SystemClock.uptimeMillis(); if (ok) touches++; return ok; }
     @Override public boolean path(int[] xs, int[] ys, int ms) { return gesture(pathG(xs, ys, ms), ms); }
     @Override public void global(int id) { performGlobalAction(id); }
 
@@ -287,14 +292,14 @@ public class Svc extends AccessibilityService implements Host {
 
     volatile int touches;    // 이번 실행에서 누른 횟수
     @Override public boolean taps(List<int[]> pts) {
-        GestureDescription.Builder b = new GestureDescription.Builder(); int at = 0, n = 0;
+        breathe(); GestureDescription.Builder b = new GestureDescription.Builder(); int at = 0, n = 0; boolean slow = slowEyes();
         for (int[] q : pts) {
             if (n >= GestureDescription.getMaxStrokeCount()) break;
             Path p = new Path(); p.moveTo(Math.max(0, q[0]), Math.max(0, q[1]));
-            b.addStroke(new GestureDescription.StrokeDescription(p, at, 34)); at += 40; n++;
+            b.addStroke(new GestureDescription.StrokeDescription(p, at, slow ? 40 : 34)); at += slow ? 80 : 40; n++;
         }
         if (n == 0) return false;
-        boolean ok = gesture(b.build(), at); if (ok) touches += n; return ok;
+        boolean ok = gesture(b.build(), at); upAt = android.os.SystemClock.uptimeMillis(); if (ok) touches += n; return ok;
     }
 
     // ===================== 화면 캡처 =====================
